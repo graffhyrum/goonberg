@@ -506,16 +506,18 @@ function K:BuildProfBar()
   self.profChoice:Select(K.prof)
 end
 
-function K:Refresh()
+function K:Refresh(reason)
   if not self.frame then return end
   local ov = self.view == "Overview"
   local mats = self.view == "Materials"
-  self.viewChoice:Select(self.view)
-  for _, part in ipairs(self.recipeParts) do part:SetShown(not ov and not mats) end
-  self.overview:SetShown(ov)
+  if self.viewChoice and self.viewChoice.Select then self.viewChoice:Select(self.view) end
+  for _, part in ipairs(self.recipeParts or {}) do
+    if part and part.SetShown then part:SetShown(not ov and not mats) end
+  end
+  if self.overview and self.overview.SetShown then self.overview:SetShown(ov) end
   if self.materials then self.materials:SetShown(mats) end
   if ov then return self:RefreshOverview() end
-  if mats then return self:RefreshMaterials() end
+  if mats then return self:RefreshMaterials(reason or "tab") end
   self:BuildProfBar()
   local all = FI.Crafting:Rows(self.prof)
   local rows = {}
@@ -564,19 +566,39 @@ function K:Refresh()
 end
 
 -- (scans and merged prices refresh the open tab from the main window)
-FI:On("FI_RECIPES_CHANGED", function() if K.frame and K.frame:IsVisible() then K:Refresh() end end)
+FI:On("FI_RECIPES_CHANGED", function() if K.frame and K.frame:IsVisible() then K:Refresh("recipes") end end)
 -- (a burst of sales from the mailbox redraws it once)
 FI:On("FI_LEDGER_CHANGED", function()
   FI:Debounce("craftLedger", 0.5, function()
-    if K.frame and K.frame:IsVisible() and K.view == "Overview" then K:Refresh() end
+    if K.frame and K.frame:IsVisible() and K.view == "Overview" then K:Refresh("ledger") end
   end)
 end)
--- recipe names the game hadn't loaded yet
-FI:On("FI_ITEM_LOADED", function()
-  FI:Debounce("craftNames", 0.5, function() if K.frame and K.frame:IsVisible() then K:Refresh() end end)
+-- recipe names the game hadn't loaded yet. Materials only redraws when the loaded
+-- item is one it is watching; random tooltip/world loads must not rebuild the list.
+local matsLoaded = {}
+FI:On("FI_ITEM_LOADED", function(_, itemID)
+  if itemID then matsLoaded[itemID] = true end
+  FI:Debounce("craftNames", 0.5, function()
+    local loaded = matsLoaded
+    matsLoaded = {}
+    if not (K.frame and K.frame:IsVisible()) then return end
+    if K.view == "Materials" then
+      local care = FI.Crafting and FI.Crafting.MaterialsCareAbout
+      local relevant = not care
+      if care then
+        for id in pairs(loaded) do
+          if FI.Crafting:MaterialsCareAbout(id) then relevant = true; break end
+        end
+        if not next(loaded) then relevant = true end
+      end
+      if relevant then K:Refresh("FI_ITEM_LOADED") end
+    else
+      K:Refresh("FI_ITEM_LOADED")
+    end
+  end)
 end)
 FI:On("BAG_UPDATE_DELAYED", function()
   FI:Debounce("craftBags", 0.3, function()
-    if K.frame and K.frame:IsVisible() and K.view == "Materials" then K:Refresh() end
+    if K.frame and K.frame:IsVisible() and K.view == "Materials" then K:Refresh("BAG_UPDATE_DELAYED") end
   end)
 end)

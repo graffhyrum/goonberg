@@ -1,5 +1,9 @@
 # Goonberg Terminal
 
+## Unreleased
+
+- **Fixed: Crafting > Materials flickering, scrambling, and hitching.** Item loads that never resolve no longer retrigger every half second; Known and Untrained copies of the same craft no longer both show; row order stays put when values tie; unchanged refreshes skip the list redraw. `/gt matdebug` (or `/goon matdebug`) prints the last refreshes, timings, and failed item loads.
+
 ## 0.70.1 - Buys and listings bar on the Chart, /goon casino anywhere
 
 - **`/goon casino` opens the Flight Path Casino anywhere again**, not only on a flight path. Opened on the ground it stays until you close it (`/goon casino` again, or its X); opened on a flight it still folds away when you land. Flights are still the only time the banner offers it.

@@ -526,22 +526,59 @@ end
 -- Items
 -- ---------------------------------------------------------------------------
 local pendingNames = {}
+-- ContinueOnItemLoad fired, but GetItemInfo still had no real name. Do not ask again
+-- this session: a missing Forever/custom ID would otherwise retrigger every refresh.
+local attemptedLoads = {}
+local failedLoadIDs = {}
+
+local function placeholderName(name)
+  return type(name) == "string" and name:match("^Item %d+$")
+end
+
+local function itemNameReady(itemID)
+  local get = FI.GetItemInfo
+  if not get then return false end
+  local name = get(itemID)
+  return type(name) == "string" and name ~= "" and not placeholderName(name)
+end
 
 -- Ask the client to cache an item. Deduped: one request until FI_ITEM_LOADED.
 -- A saved name is not a loaded item: bind type and sell price still need the cache.
 function FI:RequestItemLoad(itemID)
-  if not itemID or pendingNames[itemID] then return end
+  if not itemID or pendingNames[itemID] or attemptedLoads[itemID] then return end
+  if itemNameReady(itemID) then return end
   if not (Item and Item.CreateFromItemID) then return end
   pendingNames[itemID] = true
   local item = Item:CreateFromItemID(itemID)
+  if not item or not item.ContinueOnItemLoad then
+    pendingNames[itemID] = nil
+    return
+  end
   item:ContinueOnItemLoad(function()
     pendingNames[itemID] = nil
-    FI:Fire("FI_ITEM_LOADED", itemID)
+    if itemNameReady(itemID) then
+      FI:Fire("FI_ITEM_LOADED", itemID)
+    else
+      attemptedLoads[itemID] = true
+      failedLoadIDs[#failedLoadIDs + 1] = itemID
+    end
   end)
 end
 
-local function placeholderName(name)
-  return type(name) == "string" and name:match("^Item %d+$")
+function FI:ItemLoadPendingCount()
+  local n = 0
+  for _ in pairs(pendingNames) do n = n + 1 end
+  return n
+end
+
+function FI:ItemLoadFailedIDs()
+  local ids = {}
+  for i = 1, #failedLoadIDs do ids[i] = failedLoadIDs[i] end
+  return ids
+end
+
+function FI:ItemLoadFailedCount()
+  return #failedLoadIDs
 end
 
 -- While the game is still loading an item it returns "Item <id>" and true; anything
@@ -550,6 +587,8 @@ end
 ---@return string name
 ---@return boolean? loading
 function FI:ItemName(itemID)
+  if not itemID then return "?", true end
+  if not FI.GetItemInfo then return "Item " .. itemID, true end
   local name = FI.GetItemInfo(itemID)
   -- "Item <id>" is the loading placeholder, not a real name: never save it over
   -- a name already in SavedVariables, and still ask the client to finish the load.
@@ -955,6 +994,7 @@ local help = {
   "/goon share  - share your price history (prices only) so new players on your market start with charts",
   "/goon rare  - rare finds  |  /goon rare 30 (percent)  |  rare min 10 (gold)  |  rare days 4  |  rare on|off",
   "/goon2 (or /goon craft)  - crafting profit for your professions",
+  "/goon matdebug  - last Materials tab refreshes, pending item loads, failed loads",
   "/goon scan  - full Auction House scan (AH must be open)",
   "/goon watch <item>  |  /goon unwatch <item>",
   "/goon alert <item> below|above <price>  (e.g. 3g50s)",
@@ -993,6 +1033,7 @@ local help = {
 
 SLASH_GOONBERG1 = "/goon"
 SLASH_GOONBERG2 = "/goonberg"
+SLASH_GOONBERG3 = "/gt"
 -- /goon price: every source behind an item's price, so a wrong number can be traced
 function FI:ExplainPrice(id, forgetVendor)
   local it = self:Item(id)
@@ -1100,6 +1141,9 @@ SlashCmdList.GOONBERG = function(msg)
     FI.UI:Show("deals")
   elseif cmd == "craft" or cmd == "crafting" then
     FI.UI:Show("craft")
+  elseif cmd == "matdebug" then
+    if FI.Crafting and FI.Crafting.PrintMatDebug then FI.Crafting:PrintMatDebug()
+    else FI:Print("Materials debug is not loaded.") end
   elseif cmd == "pnl" and rest:lower() == "check" then
     -- count what you have now and write off what the P&L holds beyond it
     local n, why = FI.Ledger:Reconcile()

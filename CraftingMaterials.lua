@@ -12,6 +12,14 @@ local TOP_CRAFTS = 8
 
 local catalogByMat -- itemID -> { catalog recipe, ... }
 local catalogReady = false
+local instantClass = {} -- itemID -> classID once GetItemInfoInstant has answered
+local instantKnown = {} -- itemID -> true once GetItemInfoInstant has seen the item
+local matWatch = {} -- itemIDs whose FI_ITEM_LOADED should refresh Materials
+local lastVendor, lastBind, lastName = {}, {}, {}
+local secret = issecretvalue or function() return false end
+
+local MAT_DEBUG_MAX = 30
+K.matDebug = K.matDebug or { ticks = {}, lastBags = nil, lastNames = nil, lastDisplay = nil }
 
 local function catalogList()
   local data = FI.RecipeCatalog
@@ -22,11 +30,16 @@ local function indexCatalog()
   if catalogReady then return catalogByMat end
   catalogByMat = {}
   for _, rec in ipairs(catalogList()) do
-    for i = 1, #rec.r, 2 do
-      local id = rec.r[i]
-      local bucket = catalogByMat[id]
-      if not bucket then bucket = {}; catalogByMat[id] = bucket end
-      bucket[#bucket + 1] = rec
+    local r = rec.r
+    if r then
+      for i = 1, #r, 2 do
+        local id = r[i]
+        if id then
+          local bucket = catalogByMat[id]
+          if not bucket then bucket = {}; catalogByMat[id] = bucket end
+          bucket[#bucket + 1] = rec
+        end
+      end
     end
   end
   catalogReady = true
@@ -38,13 +51,13 @@ function K:CatalogRecipes()
 end
 
 function K:CatalogUses(itemID)
-  return indexCatalog()[itemID] ~= nil
+  return itemID and indexCatalog()[itemID] ~= nil
 end
 
 -- How many of `itemID` a recipe uses (0 if it doesn't).
 local function usedQty(rec, itemID)
   local n = 0
-  local r = rec.r
+  local r = rec and rec.r
   if not r then return 0 end
   for i = 1, #r, 2 do
     if r[i] == itemID then n = n + (r[i + 1] or 0) end
@@ -53,103 +66,16 @@ local function usedQty(rec, itemID)
 end
 K.UsedQty = usedQty
 
-local function soldPerDay(itemID)
-  local it = FI:Item(itemID)
-  if not it or not FI.History or not FI.History.Stats then return nil end
-  return FI.History.Stats(it, time()).soldPerDay
+local function itemData(itemID)
+  if not itemID then return nil end
+  if FI.Item then return FI:Item(itemID) end
+  local realm = FI.Realm and FI:Realm()
+  return realm and realm.items and realm.items[itemID] or nil
 end
 
--- NPC sell price of one item (GetItemInfo's 11th value), or nil.
-function K:VendorSell(itemID)
-  if not itemID or not FI.GetItemInfo then return nil end
-  local p = tonumber((select(11, FI.GetItemInfo(itemID))))
-  if p and p > 0 then return p end
-end
-
--- Net AH sell of one item after the market cut. Uses Goonberg's sell price, then TSM.
--- Returns net, raw unit price, source ("TSM" or nil).
-function K:AHNet(itemID)
-  local unit = self:SellPrice(itemID)
-  local from
-  if not unit and FI.TSM and FI.TSM.Price then
-    unit = FI.TSM:Price(itemID)
-    if unit then from = "TSM" end
-  end
-  if not unit then return nil end
-  return unit * (1 - self:Cut()), unit, from
-end
-
-local function bagSlots(bag)
-  if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) end
-  return GetContainerNumSlots and GetContainerNumSlots(bag) or 0
-end
-
-local function slotItem(bag, slot)
-  if C_Container and C_Container.GetContainerItemInfo then
-    local info = C_Container.GetContainerItemInfo(bag, slot)
-    if info then return info.itemID, info.stackCount or 1, info.isBound end
-    return nil
-  end
-  if GetContainerItemInfo then
-    local _, count, _, _, _, _, link, _, _, itemID, isBound = GetContainerItemInfo(bag, slot)
-    if not itemID and link then itemID = FI:ItemIDFromLink(link) end
-    return itemID, count or 1, isBound
-  end
-end
-
-function K:IsBagMaterial(itemID)
-  if not itemID then return false end
-  if self:CatalogUses(itemID) then return true end
-  local realm = FI:Realm()
-  for _, profs in pairs(realm.recipes or {}) do
-    for _, list in pairs(profs) do
-      for _, rec in pairs(list) do
-        if type(rec) == "table" and usedQty(rec, itemID) > 0 then return true end
-      end
-    end
-  end
-  if FI.GetItemInfoInstant then
-    local classID = select(6, FI.GetItemInfoInstant(itemID))
-    if classID == TRADE_GOODS or classID == REAGENT then return true end
-  end
-  return false
-end
-
--- Counts of crafting materials in the bags: { [itemID] = count }
-function K:BagMaterials()
-  local counts = {}
-  if not FI.LastBag then return counts end
-  for bag = 0, FI.LastBag() do
-    for slot = 1, bagSlots(bag) do
-      local itemID, count, bound = slotItem(bag, slot)
-      if itemID and not bound and self:IsBagMaterial(itemID) then
-        counts[itemID] = (counts[itemID] or 0) + (count or 1)
-      end
-    end
-  end
-  return counts
-end
-
--- Recipes this character or an alt on the realm has scanned.
--- Each: { rec, prof, recipeID, who, mine }
-function K:KnownRecipeList()
-  local out = {}
-  local realm = FI:Realm()
-  local me = FI:Me()
-  for who, profs in pairs(realm.recipes or {}) do
-    if type(profs) == "table" then
-      for prof, list in pairs(profs) do
-        if type(list) == "table" then
-          for recipeID, rec in pairs(list) do
-            if type(rec) == "table" and rec.o and rec.r then
-              out[#out + 1] = { rec = rec, prof = prof, recipeID = recipeID, who = who, mine = who == me }
-            end
-          end
-        end
-      end
-    end
-  end
-  return out
+local function realmData()
+  if FI.Realm then return FI:Realm() end
+  return nil
 end
 
 -- Catalog entries use English profession names. Scanned recipes use the client's
@@ -185,8 +111,8 @@ local function recipeKey(prof, output)
 end
 
 local function recipeIdent(prof, rec)
-  local r = rec.r or {}
-  return recipeKey(prof, rec.o) .. ":" .. tostring(rec.n or 1) .. ":" .. table.concat(r, ",")
+  local r = rec and rec.r or {}
+  return recipeKey(prof, rec and rec.o) .. ":" .. tostring(rec and rec.n or 1) .. ":" .. table.concat(r, ",")
 end
 
 local function realName(name)
@@ -196,6 +122,8 @@ end
 -- Ask the client to cache an item even when SavedVariables already has a name.
 -- FI:ItemName returns early on a saved name and would skip the load.
 local function requestItemLoad(itemID)
+  if not itemID then return end
+  matWatch[itemID] = true
   if FI.RequestItemLoad then
     FI:RequestItemLoad(itemID)
   elseif FI.ItemName then
@@ -203,21 +131,277 @@ local function requestItemLoad(itemID)
   end
 end
 
+function K:WatchMaterialItem(itemID)
+  if itemID then matWatch[itemID] = true end
+end
+
+function K:MaterialsCareAbout(itemID)
+  if not itemID then return true end
+  if not next(matWatch) then return true end
+  return matWatch[itemID] == true
+end
+
+local function getItemInfo(itemID)
+  if not itemID or not FI.GetItemInfo then return nil end
+  return FI.GetItemInfo(itemID)
+end
+
+local function liveName(itemID)
+  local name = getItemInfo(itemID)
+  if realName(name) then
+    lastName[itemID] = name
+    return name, true
+  end
+  if lastName[itemID] then return lastName[itemID], true end
+  return name, false
+end
+
+-- NPC sell price of one item (GetItemInfo's 11th value), or nil.
+function K:VendorSell(itemID)
+  if not itemID or not FI.GetItemInfo then return lastVendor[itemID] end
+  local p = tonumber((select(11, FI.GetItemInfo(itemID))))
+  if p and p > 0 then
+    lastVendor[itemID] = p
+    return p
+  end
+  return lastVendor[itemID]
+end
+
+-- Net AH sell of one item after the market cut. Uses Goonberg's sell price, then TSM.
+-- Returns net, raw unit price, source ("TSM" or nil).
+function K:AHNet(itemID)
+  if not itemID or not self.SellPrice then return nil end
+  local unit = self:SellPrice(itemID)
+  local from
+  if not unit and FI.TSM and FI.TSM.Price then
+    unit = FI.TSM:Price(itemID)
+    if unit then from = "TSM" end
+  end
+  if not unit then return nil end
+  local cut = self.Cut and self:Cut() or 0
+  return unit * (1 - cut), unit, from
+end
+
+local function bagSlots(bag)
+  if C_Container and C_Container.GetContainerNumSlots then
+    return C_Container.GetContainerNumSlots(bag) or 0
+  end
+  return GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+end
+
+local function slotItem(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if not info then return nil end
+    local itemID, count, bound = info.itemID, info.stackCount, info.isBound
+    if secret(itemID) or not itemID then
+      local link = info.hyperlink
+      if type(link) == "string" and not secret(link) and FI.ItemIDFromLink then
+        itemID = FI:ItemIDFromLink(link)
+      else
+        return nil
+      end
+    end
+    if secret(count) then count = 1 end
+    if secret(bound) then bound = false end
+    return itemID, count or 1, bound
+  end
+  if GetContainerItemInfo then
+    local _, count, _, _, _, _, link, _, _, itemID, isBound = GetContainerItemInfo(bag, slot)
+    if secret(itemID) then itemID = nil end
+    if not itemID and type(link) == "string" and not secret(link) and FI.ItemIDFromLink then
+      itemID = FI:ItemIDFromLink(link)
+    end
+    if secret(count) then count = 1 end
+    if secret(isBound) then isBound = false end
+    return itemID, count or 1, isBound
+  end
+end
+
+local function classOf(itemID)
+  local cached = instantClass[itemID]
+  if cached ~= nil then return cached ~= false and cached or nil end
+  if not FI.GetItemInfoInstant then return nil end
+  local instant = FI.GetItemInfoInstant(itemID)
+  if instant then instantKnown[itemID] = true end
+  local classID = select(6, FI.GetItemInfoInstant(itemID))
+  if classID then instantClass[itemID] = classID end
+  return classID
+end
+
+local function itemExists(itemID)
+  if instantKnown[itemID] then return true end
+  if not FI.GetItemInfoInstant then return true end
+  local instant = FI.GetItemInfoInstant(itemID)
+  if instant then
+    instantKnown[itemID] = true
+    return true
+  end
+  return false
+end
+
+-- Recipes this character or an alt on the realm has scanned.
+-- Each: { rec, prof, recipeID, who, mine }
+function K:KnownRecipeList()
+  local out = {}
+  local realm = realmData()
+  local me = FI.Me and FI:Me()
+  local recipes = realm and realm.recipes
+  if type(recipes) ~= "table" then return out end
+  for who, profs in pairs(recipes) do
+    if type(profs) == "table" then
+      for prof, list in pairs(profs) do
+        if type(list) == "table" then
+          for recipeID, rec in pairs(list) do
+            if type(rec) == "table" and rec.o and rec.r then
+              out[#out + 1] = { rec = rec, prof = prof, recipeID = recipeID, who = who, mine = who == me }
+            end
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function sortKnown(list)
+  table.sort(list, function(a, b)
+    if a.mine ~= b.mine then return a.mine end
+    local aw, bw = a.who or "", b.who or ""
+    if aw ~= bw then return aw < bw end
+    return tostring(a.recipeID or "") < tostring(b.recipeID or "")
+  end)
+  return list
+end
+
+-- One scan of known recipes, bucketed by reagent. Rebuilt once per Materials pass.
+function K:IndexKnownRecipes()
+  local byMat, byOut = {}, {}
+  local list = sortKnown(self:KnownRecipeList())
+  for _, k in ipairs(list) do
+    local seen = {}
+    local r = k.rec.r
+    for i = 1, #r, 2 do
+      local id = r[i]
+      if id and not seen[id] then
+        seen[id] = true
+        local bucket = byMat[id]
+        if not bucket then bucket = {}; byMat[id] = bucket end
+        bucket[#bucket + 1] = k
+      end
+    end
+    if k.rec.o then byOut[k.rec.o] = true end
+  end
+  self._knownByMat, self._knownOut = byMat, byOut
+  return byMat, byOut
+end
+
+function K:IsBagMaterial(itemID)
+  if not itemID then return false end
+  if self:CatalogUses(itemID) then return true end
+  local known = self._knownByMat
+  if not known then known = self:IndexKnownRecipes() end
+  if known[itemID] then return true end
+  local classID = classOf(itemID)
+  if classID == TRADE_GOODS or classID == REAGENT then return true end
+  return false
+end
+
+-- Counts of crafting materials in the bags: { [itemID] = count }
+function K:BagMaterials()
+  local counts = {}
+  self:IndexKnownRecipes()
+  if not FI.LastBag then return counts end
+  local last = FI.LastBag() or 0
+  for bag = 0, last do
+    for slot = 1, bagSlots(bag) do
+      local itemID, count, bound = slotItem(bag, slot)
+      if itemID and not bound and self:IsBagMaterial(itemID) then
+        counts[itemID] = (counts[itemID] or 0) + (count or 1)
+        matWatch[itemID] = true
+      end
+    end
+  end
+  return counts
+end
+
+local function soldPerDay(itemID, ctx)
+  if ctx and ctx.sold[itemID] ~= nil then
+    local v = ctx.sold[itemID]
+    return v ~= false and v or nil
+  end
+  local it = itemData(itemID)
+  local spd
+  if it and FI.History and FI.History.Stats then
+    local now = ctx and ctx.now or time()
+    local stats = FI.History.Stats(it, now)
+    spd = stats and stats.soldPerDay
+  end
+  if ctx then ctx.sold[itemID] = spd == nil and false or spd end
+  return spd
+end
+
+local function cachedVendor(self, itemID, ctx)
+  if ctx and ctx.vendor[itemID] ~= nil then
+    local v = ctx.vendor[itemID]
+    return v ~= false and v or nil
+  end
+  local p = self:VendorSell(itemID)
+  if ctx then ctx.vendor[itemID] = p == nil and false or p end
+  return p
+end
+
+local function cachedAH(self, itemID, ctx)
+  if ctx and ctx.ah[itemID] ~= nil then
+    local v = ctx.ah[itemID]
+    if v == false then return nil end
+    return v[1], v[2], v[3]
+  end
+  local net, unit, from = self:AHNet(itemID)
+  if ctx then ctx.ah[itemID] = net and { net, unit, from } or false end
+  return net, unit, from
+end
+
+local function cachedReagent(self, itemID, qty, ctx)
+  local key = tostring(itemID) .. ":" .. tostring(qty or 1)
+  if ctx and ctx.reagent[key] ~= nil then
+    local v = ctx.reagent[key]
+    if v == false then return nil end
+    return v[1], v[2], v[3], v[4]
+  end
+  if not self.ReagentPrice then return nil end
+  local p, src, t, how = self:ReagentPrice(itemID, qty)
+  if ctx then ctx.reagent[key] = p and { p, src, t, how } or false end
+  return p, src, t, how
+end
+
 -- Whether a craft output can be shown, and whether GetItemInfo has it cached.
 -- Uncached but real items request a load so Materials can refresh on FI_ITEM_LOADED.
 -- Returns show, loaded, displayName.
-function K:ResolveOutput(itemID)
+function K:ResolveOutput(itemID, ctx)
   if not itemID then return false end
-  local name = FI.GetItemInfo and FI.GetItemInfo(itemID)
-  if realName(name) then return true, true, name end
-  if FI.GetItemInfoInstant and not FI.GetItemInfoInstant(itemID) then
-    return false -- truly missing from this client, e.g. 273948
+  if ctx and ctx.resolve[itemID] then
+    local r = ctx.resolve[itemID]
+    return r[1], r[2], r[3]
   end
-  requestItemLoad(itemID)
-  local it = FI:Item(itemID)
-  local stored = it and it.n
-  if realName(stored) then return true, false, stored end
-  return true, false, nil
+  local name, loaded = liveName(itemID)
+  local show, display
+  if loaded then
+    show, display = true, name
+  elseif not itemExists(itemID) then
+    show, loaded, display = false, false, nil
+  else
+    requestItemLoad(itemID)
+    local it = itemData(itemID)
+    local stored = it and it.n
+    if realName(stored) then
+      show, loaded, display = true, false, stored
+    else
+      show, loaded, display = true, false, nil
+    end
+  end
+  if ctx then ctx.resolve[itemID] = { show, loaded, display } end
+  return show, loaded, display
 end
 
 -- A real client name, not the "Item 123" placeholder used while the item is unknown.
@@ -228,44 +412,80 @@ end
 
 -- bindType: 0 none, 1 pickup, 2 equip, 3 use, 4 quest (GetItemInfo's 14th value)
 function K:BindType(itemID)
-  if not itemID or not FI.GetItemInfo then return 0 end
-  return tonumber((select(14, FI.GetItemInfo(itemID)))) or 0
+  if not itemID or not FI.GetItemInfo then return lastBind[itemID] or 0 end
+  local b = tonumber((select(14, FI.GetItemInfo(itemID))))
+  if b then
+    lastBind[itemID] = b
+    return b
+  end
+  return lastBind[itemID] or 0
 end
 
-function K:IsBoP(itemID)
+function K:IsBoP(itemID, ctx)
+  if ctx and ctx.bop[itemID] ~= nil then return ctx.bop[itemID] end
   local b = self:BindType(itemID)
-  return b == 1 or b == 4
+  local bop = b == 1 or b == 4
+  if ctx then ctx.bop[itemID] = bop end
+  return bop
 end
 
 -- Same rule as Crafting.lua: last scan did not see the item listed.
 local function unlisted(it, realm)
-  return it and realm.lastScan and it.seen and it.seen < realm.lastScan and (it.qty or 0) == 0
+  return it and realm and realm.lastScan and it.seen and it.seen < realm.lastScan and (it.qty or 0) == 0
+end
+
+function K:MaterialPass(opts)
+  opts = opts or {}
+  local myProfs = {}
+  if self.Professions then
+    for _, p in ipairs(self:Professions() or {}) do
+      local canon = self:CatalogProf(p)
+      if canon then myProfs[canon] = true end
+    end
+  end
+  local knownByMat, knownOut = self:IndexKnownRecipes()
+  return {
+    now = time(),
+    opts = opts,
+    myProfs = myProfs,
+    haveMine = next(myProfs) ~= nil,
+    untrainedAll = opts.untrained == "all",
+    knownByMat = knownByMat,
+    knownOut = knownOut,
+    sold = {}, vendor = {}, ah = {}, reagent = {}, resolve = {}, bop = {},
+  }
 end
 
 -- Implied copper per unit of `matID` if you craft `rec` and sell the output.
 -- Other reagents are costed at ReagentPrice; the bag material itself is not charged.
 -- BoP outputs and unlisted / no-sales outputs are not valued as AH sales.
 -- Returns value, detail table (complete, otherCost, net, soldPerDay, missing, used).
-function K:CraftValue(rec, matID)
+function K:CraftValue(rec, matID, ctx)
   local used = usedQty(rec, matID)
-  if used <= 0 then return nil end
+  local detail = {
+    used = used, otherCost = 0, missing = 0, reagents = {},
+    complete = false, output = rec and rec.o, made = rec and rec.n or 1,
+  }
+  if not rec or used <= 0 then return nil, detail end
   local other, missing = 0, 0
   local others = {}
-  for i = 1, #rec.r, 2 do
-    local id, qty = rec.r[i], rec.r[i + 1]
-    if id ~= matID then
-      local p, src, t, how = self:ReagentPrice(id, qty)
+  local r = rec.r or {}
+  for i = 1, #r, 2 do
+    local id, qty = r[i], r[i + 1]
+    if id and id ~= matID then
+      local p, src, t, how = cachedReagent(self, id, qty, ctx)
       others[#others + 1] = { id = id, qty = qty, price = p, src = src, t = t, how = how }
       if p then other = other + p * qty else missing = missing + 1 end
+      matWatch[id] = true
     end
   end
   local made = rec.n or 1
-  local realm = FI:Realm()
-  local it = FI:Item(rec.o)
-  local spd = soldPerDay(rec.o)
-  local _, loaded = self:ResolveOutput(rec.o)
+  local realm = realmData()
+  local it = itemData(rec.o)
+  local spd = soldPerDay(rec.o, ctx)
+  local _, loaded = self:ResolveOutput(rec.o, ctx)
   -- bindType is only known once GetItemInfo has cached the item
-  local bop = loaded and self:IsBoP(rec.o)
+  local bop = loaded and self:IsBoP(rec.o, ctx)
   local listedOut = unlisted(it, realm)
   local noSales = it and (it.qty or 0) == 0 and spd == 0
   local illiquid = (not bop) and (listedOut or noSales)
@@ -276,18 +496,20 @@ function K:CraftValue(rec, matID)
     net, unit, from = nil, nil, nil
   elseif bop or illiquid then
     -- never AH/TSM: BoP cannot be sold, and an unlisted stale price is not a sale
-    unit = self:VendorSell(rec.o)
+    unit = cachedVendor(self, rec.o, ctx)
     if unit then net, from = unit, "vendor" end
   else
-    net, unit, from = self:AHNet(rec.o)
+    net, unit, from = cachedAH(self, rec.o, ctx)
   end
-  local detail = {
-    used = used, otherCost = other, missing = missing, reagents = others,
-    net = net and net * made or nil, unit = unit, sellFrom = from,
-    soldPerDay = spd, output = rec.o, made = made,
-    bop = bop or nil, unlisted = listedOut or nil, noSales = noSales or nil,
-    illiquid = illiquid or nil, pending = pending or nil,
-  }
+  detail.used, detail.otherCost, detail.missing, detail.reagents = used, other, missing, others
+  detail.net = net and net * made or nil
+  detail.unit, detail.sellFrom, detail.soldPerDay = unit, from, spd
+  detail.output, detail.made = rec.o, made
+  detail.bop = bop or nil
+  detail.unlisted = listedOut or nil
+  detail.noSales = noSales or nil
+  detail.illiquid = illiquid or nil
+  detail.pending = pending or nil
   detail.complete = missing == 0 and detail.net ~= nil
   if not detail.complete then return nil, detail end
   return (detail.net - other) / used, detail
@@ -305,65 +527,89 @@ local function activeCand(c)
   return c and c.complete and c.value and not c.illiquid
 end
 
+local KIND_ORDER = { vendor = 1, ah = 2, known = 3, alt = 4, untrained = 5 }
+
+local function candKey(c)
+  return table.concat({
+    tostring(KIND_ORDER[c.kind] or 9),
+    tostring(c.rec and c.rec.o or 0),
+    tostring(c.recipeID or ""),
+    c.name or "",
+    c.prof or "",
+  }, ":")
+end
+
+local function candBefore(a, b)
+  local aa, ba = activeCand(a), activeCand(b)
+  if aa ~= ba then return aa end
+  local av, bv = a.complete and a.value, b.complete and b.value
+  if av and bv and av ~= bv then return av > bv end
+  if av and not bv then return true end
+  if bv and not av then return false end
+  local as, bs = a.soldPerDay or 0, b.soldPerDay or 0
+  if as ~= bs then return as > bs end
+  return candKey(a) < candKey(b)
+end
+
 local function consider(best, cand)
   if not activeCand(cand) then return best end
   if not best then return cand end
-  if cand.value > best.value then return cand end
-  if cand.value == best.value then
-    -- prefer the more liquid option when values tie
-    local a, b = cand.soldPerDay or -1, best.soldPerDay or -1
-    if a > b then return cand end
-  end
+  if candBefore(cand, best) then return cand end
   return best
+end
+
+local function candName(display, itemID)
+  if realName(display) then return display end
+  if itemID and FI.ItemName then
+    local n = FI:ItemName(itemID)
+    if realName(n) then return n end
+  end
+  return display
 end
 
 -- One bag material: best action plus the ranked candidate list.
 -- opts.untrained: "mine" (default) or "all"
 -- opts.bags: optional { [itemID] = count } instead of scanning bags
+-- opts.ctx: scratch cache from MaterialPass
 function K:MaterialRow(itemID, count, opts)
   opts = opts or {}
-  local untrainedAll = opts.untrained == "all"
-  local myProfs = {}
-  for _, p in ipairs(self:Professions()) do myProfs[self:CatalogProf(p)] = true end
-  local haveMine = next(myProfs) ~= nil
-
+  local ctx = opts.ctx or self:MaterialPass(opts)
   local cands = {}
-  local vendor = self:VendorSell(itemID)
+  local vendor = cachedVendor(self, itemID, ctx)
   if vendor then
     cands[#cands + 1] = {
       kind = "vendor", tag = "Vendor", value = vendor, complete = true,
-      soldPerDay = soldPerDay(itemID), name = "Vendor",
+      soldPerDay = soldPerDay(itemID, ctx), name = "Vendor",
     }
   end
-  local net, unit, from = self:AHNet(itemID)
+  local net, unit, from = cachedAH(self, itemID, ctx)
   if net then
     cands[#cands + 1] = {
       kind = "ah", tag = "AH", value = net, complete = true, unit = unit, sellFrom = from,
-      soldPerDay = soldPerDay(itemID), name = "AH Direct",
+      soldPerDay = soldPerDay(itemID, ctx), name = "AH Direct",
     }
   end
 
-  local covered = {} -- profession:output already represented by a known/alt recipe
+  local covered, coveredOut = {}, {}
   local seenIdent = {} -- same recipe on this character and an alt: keep one, prefer Known
-  local known = self:KnownRecipeList()
-  table.sort(known, function(a, b)
-    if a.mine ~= b.mine then return a.mine end
-    return (a.who or "") < (b.who or "")
-  end)
+  local known = (ctx.knownByMat and ctx.knownByMat[itemID]) or {}
   for _, k in ipairs(known) do
     local used = usedQty(k.rec, itemID)
     if used > 0 then
       local ident = recipeIdent(k.prof, k.rec)
       if not seenIdent[ident] then
         seenIdent[ident] = true
-        local show, loaded, display = self:ResolveOutput(k.rec.o)
+        matWatch[k.rec.o] = true
+        local show, loaded, display = self:ResolveOutput(k.rec.o, ctx)
         if show and (loaded or display) then
-          local value, detail = self:CraftValue(k.rec, itemID)
+          local value, detail = self:CraftValue(k.rec, itemID, ctx)
+          detail = detail or {}
           local kind = k.mine and "known" or "alt"
           covered[recipeKey(k.prof, k.rec.o)] = true
+          coveredOut[k.rec.o] = true
           cands[#cands + 1] = {
             kind = kind, tag = tagOf(kind, k.prof), value = value, complete = detail.complete,
-            soldPerDay = detail.soldPerDay, name = display or FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
+            soldPerDay = detail.soldPerDay, name = candName(display, k.rec.o), rec = k.rec, prof = k.prof,
             recipeID = k.recipeID, who = k.who, detail = detail,
             illiquid = detail.illiquid or detail.pending, unlisted = detail.unlisted, noSales = detail.noSales,
             bop = detail.bop, pending = detail.pending,
@@ -375,15 +621,17 @@ function K:MaterialRow(itemID, count, opts)
 
   local catalog = indexCatalog()[itemID] or {}
   for _, rec in ipairs(catalog) do
-    if not covered[recipeKey(rec.p, rec.o)] then
-      local allow = untrainedAll or not haveMine or myProfs[rec.p]
-      local show, loaded, display = self:ResolveOutput(rec.o)
+    if not covered[recipeKey(rec.p, rec.o)] and not coveredOut[rec.o] then
+      local allow = ctx.untrainedAll or not ctx.haveMine or ctx.myProfs[rec.p]
+      matWatch[rec.o] = true
+      local show, loaded, display = self:ResolveOutput(rec.o, ctx)
       if allow and show and (loaded or display) then
-        local value, detail = self:CraftValue(rec, itemID)
+        local value, detail = self:CraftValue(rec, itemID, ctx)
+        detail = detail or {}
         cands[#cands + 1] = {
           kind = "untrained", tag = tagOf("untrained", rec.p), value = value,
           complete = detail.complete, soldPerDay = detail.soldPerDay,
-          name = display or FI:ItemName(rec.o), rec = rec, prof = rec.p, detail = detail,
+          name = candName(display, rec.o), rec = rec, prof = rec.p, detail = detail,
           illiquid = detail.illiquid or detail.pending, unlisted = detail.unlisted, noSales = detail.noSales,
           bop = detail.bop, pending = detail.pending,
         }
@@ -391,22 +639,17 @@ function K:MaterialRow(itemID, count, opts)
     end
   end
 
-  table.sort(cands, function(a, b)
-    local aa, ba = activeCand(a), activeCand(b)
-    if aa ~= ba then return aa end
-    local av, bv = a.complete and a.value, b.complete and b.value
-    if av and bv and av ~= bv then return av > bv end
-    if av and not bv then return true end
-    if bv and not av then return false end
-    return (a.soldPerDay or 0) > (b.soldPerDay or 0)
-  end)
+  table.sort(cands, candBefore)
 
   local best
   for _, c in ipairs(cands) do best = consider(best, c) end
   -- no active listed option: an illiquid craft may still be the least-bad pick
   if not best then
     for _, c in ipairs(cands) do
-      if c.complete and c.value and (not best or c.value > best.value) then best = c end
+      if c.complete and c.value and (not best or c.value > best.value
+          or (c.value == best.value and candKey(c) < candKey(best))) then
+        best = c
+      end
     end
   end
 
@@ -422,12 +665,16 @@ function K:MaterialRow(itemID, count, opts)
   end
 
   count = count or 0
+  local name = lastName[itemID]
+  if FI.ItemName then name = FI:ItemName(itemID) or name end
+  if realName(name) then lastName[itemID] = name end
+  name = name or lastName[itemID] or ("Item " .. tostring(itemID))
   local row = {
-    id = itemID, name = FI:ItemName(itemID), count = count,
+    id = itemID, name = name, count = count,
     best = best, tag = best and best.tag or "-",
     value = best and best.value or nil,
     total = best and best.value and (best.value * count) or nil,
-    soldPerDay = best and best.soldPerDay or soldPerDay(itemID),
+    soldPerDay = best and best.soldPerDay or soldPerDay(itemID, ctx),
     candidates = shown, allCandidates = cands,
   }
   return row
@@ -435,11 +682,187 @@ end
 
 function K:MaterialRows(opts)
   opts = opts or {}
+  local ctx = opts.ctx or self:MaterialPass(opts)
+  opts.ctx = ctx
   local bags = opts.bags or self:BagMaterials()
   local rows = {}
-  for id, count in pairs(bags) do
+  for id, count in pairs(bags or {}) do
     if count and count > 0 then rows[#rows + 1] = self:MaterialRow(id, count, opts) end
   end
-  table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") end)
+  table.sort(rows, function(a, b)
+    local an, bn = a.name or "", b.name or ""
+    if an ~= bn then return an < bn end
+    return (a.id or 0) < (b.id or 0)
+  end)
   return rows
+end
+
+function K:SortMaterialRows(rows, key, dir, get)
+  dir = dir or -1
+  table.sort(rows, function(a, b)
+    local va = get and get(a) or a[key]
+    local vb = get and get(b) or b[key]
+    if type(va) == "string" then va = va:lower() end
+    if type(vb) == "string" then vb = vb:lower() end
+    local aMiss, bMiss = va == nil, vb == nil
+    if aMiss ~= bMiss then return not aMiss end
+    if not aMiss and va ~= vb then
+      if dir < 0 then return va > vb else return va < vb end
+    end
+    local an, bn = tostring(a.name or ""):lower(), tostring(b.name or ""):lower()
+    if an ~= bn then return an < bn end
+    return (a.id or 0) < (b.id or 0)
+  end)
+  return rows
+end
+
+function K:MaterialsDisplayKey(display, expanded, sort, search, untrained)
+  local parts = {
+    tostring(sort or ""), tostring(search or ""), tostring(untrained or ""), tostring(expanded or ""),
+  }
+  for _, e in ipairs(display or {}) do
+    if e.kind == "material" and e.row then
+      local r = e.row
+      parts[#parts + 1] = table.concat({
+        "M", tostring(r.id), tostring(r.count), tostring(r.tag or ""),
+        tostring(r.value), tostring(r.total), tostring(r.soldPerDay), tostring(r.name or ""),
+      }, ":")
+    elseif e.cand and e.row then
+      local c = e.cand
+      parts[#parts + 1] = table.concat({
+        "A", tostring(e.row.id), tostring(c.kind), tostring(c.rec and c.rec.o or 0),
+        tostring(c.value), tostring(c.name or ""), tostring(c.tag or ""),
+        tostring(c.complete), tostring(c.unlisted), tostring(c.bop),
+      }, ":")
+    end
+  end
+  return table.concat(parts, "|")
+end
+
+function K:MaterialsDisplayLines(display)
+  local lines = {}
+  for i, e in ipairs(display or {}) do
+    if e.kind == "material" and e.row then
+      local r = e.row
+      lines[i] = ("M %s %s %s %s"):format(tostring(r.id), tostring(r.count), tostring(r.tag or "-"), tostring(r.value))
+    elseif e.cand and e.row then
+      local c = e.cand
+      lines[i] = ("A %s %s %s %s"):format(tostring(e.row.id), tostring(c.kind), tostring(c.rec and c.rec.o or 0), tostring(c.name or c.tag))
+    else
+      lines[i] = "?"
+    end
+  end
+  return lines
+end
+
+local function displayDiff(prev, now)
+  local changed = {}
+  local n = math.max(prev and #prev or 0, now and #now or 0)
+  for i = 1, n do
+    local a, b = prev and prev[i], now and now[i]
+    if a ~= b then
+      changed[#changed + 1] = ("%d:%s>%s"):format(i, tostring(a or "-"), tostring(b or "-"))
+      if #changed >= 6 then break end
+    end
+  end
+  return changed
+end
+
+local function bagIDs(bags)
+  local ids = {}
+  for id, count in pairs(bags or {}) do
+    if count and count > 0 then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  return ids
+end
+
+local function diffIDs(prev, now)
+  local was, is = {}, {}
+  for _, id in ipairs(prev or {}) do was[id] = true end
+  for _, id in ipairs(now or {}) do is[id] = true end
+  local added, removed = {}, {}
+  for _, id in ipairs(now or {}) do if not was[id] then added[#added + 1] = id end end
+  for _, id in ipairs(prev or {}) do if not is[id] then removed[#removed + 1] = id end end
+  return added, removed
+end
+
+function K:NoteMatTick(info)
+  info = info or {}
+  local dbg = self.matDebug
+  local bags = info.bags or {}
+  local ids = bagIDs(bags)
+  local added, removed = diffIDs(dbg.lastBags, ids)
+  local names = info.names or {}
+  local resolved = {}
+  if dbg.lastNames then
+    for id, name in pairs(names) do
+      local prev = dbg.lastNames[id]
+      if realName(name) and not realName(prev) then resolved[#resolved + 1] = id end
+    end
+    table.sort(resolved)
+  end
+  local lines = info.display or {}
+  local changed = displayDiff(dbg.lastDisplay, lines)
+  dbg.lastBags = ids
+  dbg.lastNames = names
+  dbg.lastDisplay = lines
+  local tick = {
+    t = info.t or (GetTime and GetTime()) or (time and time()) or 0,
+    reason = info.reason or "refresh",
+    bags = info.bagCount or #ids,
+    added = added,
+    removed = removed,
+    pending = FI.ItemLoadPendingCount and FI:ItemLoadPendingCount() or 0,
+    failed = FI.ItemLoadFailedCount and FI:ItemLoadFailedCount() or 0,
+    resolved = resolved,
+    skipped = info.skipped and true or false,
+    rows = info.rows or 0,
+    ms = info.ms or 0,
+    changed = changed,
+  }
+  local ticks = dbg.ticks
+  ticks[#ticks + 1] = tick
+  if #ticks > MAT_DEBUG_MAX then table.remove(ticks, 1) end
+  return tick
+end
+
+local function joinIDs(ids, limit)
+  if not ids or #ids == 0 then return "-" end
+  limit = limit or 8
+  local out = {}
+  for i = 1, math.min(#ids, limit) do out[i] = tostring(ids[i]) end
+  if #ids > limit then out[#out + 1] = ("+%d"):format(#ids - limit) end
+  return table.concat(out, ",")
+end
+
+function K:PrintMatDebug()
+  local dbg = self.matDebug or { ticks = {} }
+  local pending = FI.ItemLoadPendingCount and FI:ItemLoadPendingCount() or 0
+  local failed = FI.ItemLoadFailedIDs and FI:ItemLoadFailedIDs() or {}
+  if FI.Print then
+    FI:Print("Materials debug: %d refresh ticks kept, %d pending loads, %d failed loads.",
+      #dbg.ticks, pending, #failed)
+  end
+  if #failed > 0 and FI.Print then
+    FI:Print("  Failed item IDs: %s", joinIDs(failed, 16))
+  end
+  if #dbg.ticks == 0 then
+    if FI.Print then FI:Print("  No Materials refreshes recorded yet. Open Crafting > Materials, then run this again.") end
+    return
+  end
+  local first = math.max(1, #dbg.ticks - 7)
+  for i = #dbg.ticks, first, -1 do
+    local tick = dbg.ticks[i]
+    if FI.Print then
+      FI:Print("  %.1f  %s  %.2fms  bags %d  +%s  -%s  pending %d  failed %d  resolved %s%s",
+        tick.t or 0, tick.reason or "?", tick.ms or 0, tick.bags or 0,
+        joinIDs(tick.added, 4), joinIDs(tick.removed, 4),
+        tick.pending or 0, tick.failed or 0, joinIDs(tick.resolved, 4),
+        tick.skipped and "  skip" or "")
+      if tick.changed and #tick.changed > 0 then
+        FI:Print("    display: %s", table.concat(tick.changed, " | "))
+      end
+    end
+  end
 end
