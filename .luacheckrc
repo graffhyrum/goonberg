@@ -43,6 +43,7 @@ read_globals = {
   "PanelTemplates_TabResize", "PanelTemplates_SelectTab", "PanelTemplates_DeselectTab",
   "SetPortraitTextureFromCreatureDisplayID", "MenuUtil", "CreateFont", "C_Texture", "GetFileIDFromPath",
   "GetNumGuildMembers", "GetGuildRosterInfo", "ChatFrame_AddMessageEventFilter", "C_GuildInfo", "GuildRoster",
+  "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo",
 
   -- Player, realm, chat
   "UnitName", "UnitNameUnmodified", "UnitIsPlayer", "UnitIsUnit", "TargetFrame", "UIErrorsFrame", "BackdropTemplateMixin",

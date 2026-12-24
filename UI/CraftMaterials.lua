@@ -25,6 +25,21 @@ local MINUS = "Interface\\Buttons\\UI-MinusButton-Up"
 K.matSort = K.matSort or { sort = "total", dir = -1 }
 K.matSearch = K.matSearch or ""
 K.untrained = K.untrained or "mine"
+if K.showUntrained == nil then K.showUntrained = true end
+K.matOnlyProfit = K.matOnlyProfit or false
+
+local TRAIN_COLOR = {
+  trainable = "up",
+  soon = "gold",
+  far = "muted",
+  other = "muted",
+  unknown = "muted",
+}
+
+local function trainColor(tier)
+  local key = TRAIN_COLOR[tier or ""] or "soft"
+  return C[key] or C.soft or C.text
+end
 
 local function perDay(n)
   if not n then return "-" end
@@ -192,7 +207,31 @@ function K:AddActionTip(cand, row)
     GameTooltip:AddLine(tr("BoP: this output binds on pickup, so it is valued at the vendor price, not the AH."), gold[1], gold[2], gold[3], true)
   end
   if cand.kind == "untrained" then
-    GameTooltip:AddLine(tr(("Untrained: learn %s to craft this."):format(cand.prof or "the profession")), gold[1], gold[2], gold[3], true)
+    local req = cand.reqSkill
+    local mine = cand.mySkill
+    if req then
+      GameTooltip:AddDoubleLine(tr("Required skill"), tr(("%s %d"):format(cand.prof or "?", req)),
+        soft[1], soft[2], soft[3], 1, 1, 1)
+    else
+      GameTooltip:AddLine(tr(("Untrained: learn %s to craft this."):format(cand.prof or "the profession")), gold[1], gold[2], gold[3], true)
+    end
+    if mine then
+      GameTooltip:AddDoubleLine(tr("Your skill"), tr(tostring(mine)), soft[1], soft[2], soft[3], 1, 1, 1)
+    elseif cand.trainTier == "other" then
+      GameTooltip:AddLine(tr(("You do not have %s."):format(cand.prof or "this profession")), gold[1], gold[2], gold[3], true)
+    end
+    if cand.trainTier == "trainable" then
+      local up = C.up or gold
+      GameTooltip:AddLine(tr("Trainable now."), up[1], up[2], up[3], true)
+    elseif cand.trainTier == "soon" then
+      GameTooltip:AddLine(tr(("Trainable soon: %d more skill."):format(math.max(0, (req or 0) - (mine or 0)))), gold[1], gold[2], gold[3], true)
+    elseif cand.trainTier == "far" then
+      GameTooltip:AddLine(tr(("Not relevant yet: %d more skill."):format(math.max(0, (req or 0) - (mine or 0)))), gold[1], gold[2], gold[3], true)
+    elseif cand.trainTier == "other" then
+      GameTooltip:AddLine(tr("Another profession."), gold[1], gold[2], gold[3], true)
+    elseif req then
+      GameTooltip:AddLine(tr(("Untrained: learn %s to craft this."):format(cand.prof or "the profession")), gold[1], gold[2], gold[3], true)
+    end
   elseif cand.kind == "alt" and cand.who then
     GameTooltip:AddLine(tr(("%s knows this recipe."):format(cand.who)), gold[1], gold[2], gold[3], true)
   end
@@ -259,13 +298,19 @@ local function updateAction(r, cand, row)
   if cand.kind == "vendor" then label = "Vendor"
   elseif cand.kind == "ah" then label = "AH Direct" end
   local flag = cand.unlisted and "unlisted" or cand.noSales and "no sales" or cand.bop and "BoP"
+  local tag = cand.tag or ""
+  if cand.kind == "untrained" and cand.skillLabel then tag = cand.skillLabel end
   if r.name then
-    r.name:SetText(tr(label .. "  |cff9e998f" .. (cand.tag or "") .. (flag and (" · " .. flag) or "") .. "|r"))
+    r.name:SetText(tr(label .. "  |cff9e998f" .. tag .. (flag and (" · " .. flag) or "") .. "|r"))
     r.name:SetTextColor(qualityColor(iconID))
   end
   local cells = r.cells or {}
   if cells.count then cells.count:SetText("") end
-  if cells.tag then cells.tag:SetText(tr(cand.tag or "")); setColor(cells.tag, C.soft) end
+  if cells.tag then
+    cells.tag:SetText(tr(tag))
+    if cand.kind == "untrained" then setColor(cells.tag, trainColor(cand.trainTier))
+    else setColor(cells.tag, C.soft) end
+  end
   if cand.complete and cand.value then
     if cells.value and cells.value.SetMoney then cells.value:SetMoney(cand.value); setColor(cells.value, C.text) end
     if cells.total and cells.total.SetMoney then cells.total:SetMoney(cand.value * (row.count or 0)); setColor(cells.total, C.text) end
@@ -296,21 +341,36 @@ function K:BuildMaterials(tab)
 
   self.matFilterBar = CreateFrame("Frame", nil, f)
   self.matFilterBar:SetPoint("TOPLEFT", 16, -6)
-  self.matFilterBar:SetSize(420, 26)
+  self.matFilterBar:SetSize(560, 26)
+  self.showUntrainedToggle = W.Toggle(self.matFilterBar, "Show untrained", function(on)
+    K.showUntrained = on and true or false
+    K:Refresh("untrained")
+  end)
+  self.showUntrainedToggle:SetPoint("LEFT")
+  if self.showUntrainedToggle.SetOn then self.showUntrainedToggle:SetOn(self.showUntrained ~= false) end
   self.untrainedChoice = W.Choice(self.matFilterBar, { "My professions", "All professions" }, "seg", function(v)
     K.untrained = (v == "All professions") and "all" or "mine"
     K:Refresh("scope")
   end, 26)
-  self.untrainedChoice:SetPoint("LEFT")
+  self.untrainedChoice:SetPoint("LEFT", self.showUntrainedToggle, "RIGHT", 12, 0)
   self.untrainedChoice:Select(self.untrained == "all" and "All professions" or "My professions")
 
   local hint = W.Text(f, 11, C.muted)
-  hint:SetText(FI.Tr("Click a column header to sort"))
+  hint:SetText(tr("Click a column header to sort"))
   hint:SetPoint("TOPRIGHT", -18, -13)
   self.matHint = hint
 
+  local only = W.Button(f, "Profitable only", nil, 26, "pill")
+  only:SetPoint("TOPRIGHT", -16, 30)
+  only:SetScript("OnClick", function(self)
+    K.matOnlyProfit = not K.matOnlyProfit
+    self:SetSelected(K.matOnlyProfit)
+    K:Refresh("profit")
+  end)
+  self.matProfitBtn = only
+
   local search = W.EditBox(f, 150, "Search")
-  search:SetPoint("TOPRIGHT", -16, 30)
+  search:SetPoint("RIGHT", only, "LEFT", -12, 0)
   search:HookScript("OnTextChanged", function(self)
     local text = (self.GetText and self:GetText() or ""):lower()
     if text == (K.matSearch or "") then return end
@@ -356,19 +416,37 @@ end
 function K:RefreshMaterials(reason)
   if not self.matFrame or not FI.Crafting then return end
   local t0 = debugprofilestop and debugprofilestop() or 0
-  if self.untrainedChoice and self.untrainedChoice.Select then
-    -- Select only paints the current choice; it does not fire the pick callback.
-    self.untrainedChoice:Select(self.untrained == "all" and "All professions" or "My professions")
+  if self.showUntrained == nil then self.showUntrained = true end
+  if self.showUntrainedToggle and self.showUntrainedToggle.SetOn then
+    self.showUntrainedToggle:SetOn(self.showUntrained ~= false)
   end
-  local all = FI.Crafting:MaterialRows({ untrained = self.untrained }) or {}
+  if self.untrainedChoice then
+    local showScope = self.showUntrained ~= false
+    if self.untrainedChoice.SetShown then self.untrainedChoice:SetShown(showScope)
+    elseif self.untrainedChoice.SetAlpha then self.untrainedChoice:SetAlpha(showScope and 1 or 0.35) end
+    if showScope and self.untrainedChoice.Select then
+      -- Select only paints the current choice; it does not fire the pick callback.
+      self.untrainedChoice:Select(self.untrained == "all" and "All professions" or "My professions")
+    end
+  end
+  if self.matProfitBtn and self.matProfitBtn.SetSelected then
+    self.matProfitBtn:SetSelected(self.matOnlyProfit and true or false)
+  end
+  local all = FI.Crafting:MaterialRows({
+    untrained = self.untrained,
+    showUntrained = self.showUntrained ~= false,
+  }) or {}
   local rows = {}
   local names = {}
   local search = self.matSearch or ""
+  local profitable = 0
   for _, r in ipairs(all) do
     if r and r.id then names[r.id] = r.name end
-    if r and (search == "" or (r.name and r.name:lower():find(search, 1, true))) then
-      rows[#rows + 1] = r
-    end
+    if r and r.profitable then profitable = profitable + 1 end
+    local ok = r and true or false
+    if ok and self.matOnlyProfit and not r.profitable then ok = false end
+    if ok and search ~= "" and not (r.name and r.name:lower():find(search, 1, true)) then ok = false end
+    if ok then rows[#rows + 1] = r end
   end
   local st = self.matSort or { sort = "total", dir = -1 }
   local get = ({
@@ -385,9 +463,12 @@ function K:RefreshMaterials(reason)
   if MONEY.value and MONEY.value.Fit then MONEY.value:Fit(rows, "value") end
   if MONEY.total and MONEY.total.Fit then MONEY.total:Fit(rows, "total") end
   local fkey = tostring(st.sort) .. tostring(st.dir) .. search .. tostring(self.untrained)
+    .. tostring(self.showUntrained ~= false) .. tostring(self.matOnlyProfit and true or false)
   if self.matList and fkey ~= self.lastMatFilter then self.matList.offset = 0; self.lastMatFilter = fkey end
   self:BuildMaterialsDisplay()
-  local key = FI.Crafting.MaterialsDisplayKey and FI.Crafting:MaterialsDisplayKey(self.matDisplay, self.matExpanded, st.sort .. tostring(st.dir), search, self.untrained)
+  local key = FI.Crafting.MaterialsDisplayKey and FI.Crafting:MaterialsDisplayKey(
+    self.matDisplay, self.matExpanded, st.sort .. tostring(st.dir), search, self.untrained,
+    tostring(self.showUntrained ~= false) .. tostring(self.matOnlyProfit and true or false))
   local skipped = key and key == self.lastMatDisplayKey
   if not skipped and self.matList then self.matList:SetCount(#(self.matDisplay or {})) end
   self.lastMatDisplayKey = key
@@ -397,16 +478,17 @@ function K:RefreshMaterials(reason)
       self.matEmpty:SetText(tr("No crafting materials in your bags.\nTrade goods and reagents show up here, with the best of vendor, AH, and crafts."))
       self.matEmpty:Show()
     elseif #rows == 0 then
-      self.matEmpty:SetText(tr("No materials match."))
+      self.matEmpty:SetText(tr(self.matOnlyProfit and "No profitable crafting materials right now with these filters." or "No materials match."))
       self.matEmpty:Show()
     else
       self.matEmpty:Hide()
     end
   end
   if self.matFooter then
-    local scope = self.untrained == "all" and "all professions" or "your professions"
+    local scope = self.showUntrained == false and "hidden"
+      or (self.untrained == "all" and "all professions" or "your professions")
     local cut = FI.CutText and FI:CutText() or ""
-    self.matFooter:SetText(tr(("%d materials  ·  value/ea is per unit of the bag item  ·  AH and crafts after the %s AH cut  ·  untrained recipes: %s"):format(#all, cut, scope)))
+    self.matFooter:SetText(tr(("%d materials  ·  %d profitable to craft  ·  value/ea is per unit of the bag item  ·  AH and crafts after the %s AH cut  ·  untrained recipes: %s"):format(#all, profitable, cut, scope)))
   end
   if FI.Crafting.NoteMatTick then
     local bags = {}

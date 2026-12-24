@@ -8,7 +8,7 @@ import build_recipes  # noqa: E402
 
 ROWS_HTML = r'''
 <html><body>
-<script>self.__next_f.push([1,"77:[\"$\",\"$L78\",null,{\"profession\":{\"slug\":\"blacksmithing\",\"name\":\"Blacksmithing\"},\"rows\":[{\"spell\":6517,\"id\":5540,\"count\":1,\"reagents\":[{\"id\":2841,\"count\":6},{\"id\":3466,\"count\":1},{\"id\":5498,\"count\":2},{\"id\":3478,\"count\":2}]}],\"build\":\"1.60.1.71619\"}]"])</script>
+<script>self.__next_f.push([1,"77:[\"$\",\"$L78\",null,{\"profession\":{\"slug\":\"blacksmithing\",\"name\":\"Blacksmithing\"},\"rows\":[{\"spell\":6517,\"id\":5540,\"count\":1,\"learn\":85,\"reagents\":[{\"id\":2841,\"count\":6},{\"id\":3466,\"count\":1},{\"id\":5498,\"count\":2},{\"id\":3478,\"count\":2}]}],\"build\":\"1.60.1.71619\"}]"])</script>
 </body></html>
 '''
 
@@ -45,6 +45,8 @@ class RecipeParserTests(unittest.TestCase):
         self.assertEqual(rec["o"], 5540)
         self.assertEqual(rec["r"], [2841, 6, 3466, 1, 5498, 2, 3478, 2])
         self.assertIn(5498, rec["r"])
+        self.assertEqual(rec["s"], 6517)
+        self.assertEqual(rec["k"], 85)
 
     def test_enchanting_keeps_item_making_formulas(self):
         recs, _ = build_recipes.parse_profession_html(ENCHANT_HTML, "enchanting", "Enchanting")
@@ -64,6 +66,8 @@ class RecipeParserTests(unittest.TestCase):
         self.assertIn('{ p = "Blacksmithing", o = 5540, n = 1, r = { 2841, 6, 3466, 1, 5498, 2, 3478, 2 }', text)
         self.assertIn('{ p = "Enchanting", o = 16207, n = 1, r = { 16206, 1, 13926, 1, 16204, 10, 16203, 4, 14343, 4, 14344, 2 }', text)
         self.assertGreater(text.count('{ p = "'), 1000)
+        self.assertIn(', s = 6517, k = 85 }', text)
+        self.assertGreater(text.count(', k = '), 1000)
 
 
 if __name__ == "__main__":

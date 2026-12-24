@@ -106,6 +106,89 @@ function K:CatalogProf(name)
   return PROF_ALIAS[name] or name
 end
 
+-- rec.s is the spell ID. Required skill rank lives in rec.k (nil/0 = unknown).
+function K:ReqSkill(rec)
+  local k = rec and tonumber(rec.k)
+  if k and k > 0 then return k end
+  return nil
+end
+
+local function skillCall(fn, ...)
+  if type(fn) ~= "function" then return nil end
+  local ok, a, b, c, d, e, f, g = pcall(fn, ...)
+  if not ok then return nil end
+  return a, b, c, d, e, f, g
+end
+
+-- Current skill rank per catalog profession. Cached until InvalidateProfessionSkills.
+function K:ProfessionSkills()
+  if self._skillCache then return self._skillCache end
+  local ranks = {}
+  local n = skillCall(GetNumSkillLines)
+  if type(n) == "number" then
+    for i = 1, n do
+      local name, header, _, rank, _, modifier = skillCall(GetSkillLineInfo, i)
+      if name and not header then
+        local canon = self:CatalogProf(name)
+        local cur = tonumber(rank)
+        if canon and cur then
+          ranks[canon] = cur + (tonumber(modifier) or 0)
+        end
+      end
+    end
+  end
+  if not next(ranks) then
+    local p1, p2, _, _, cooking, firstAid = skillCall(GetProfessions)
+    -- pairs, not ipairs: a missing second profession leaves a nil hole.
+    for _, idx in pairs({ p1, p2, cooking, firstAid }) do
+      if idx then
+        local name, _, rank, _, _, _, _, modifier = skillCall(GetProfessionInfo, idx)
+        local canon = self:CatalogProf(name)
+        local cur = tonumber(rank)
+        if canon and cur then
+          ranks[canon] = cur + (tonumber(modifier) or 0)
+        end
+      end
+    end
+  end
+  self._skillCache = ranks
+  return ranks
+end
+
+function K:InvalidateProfessionSkills()
+  self._skillCache = nil
+end
+
+-- trainable / soon / far / other. Missing ranks never error.
+function K:TrainTier(reqSkill, mySkill, hasProf)
+  reqSkill = tonumber(reqSkill)
+  if not reqSkill or reqSkill <= 0 then reqSkill = nil end
+  mySkill = tonumber(mySkill)
+  if mySkill == nil then
+    return hasProf and "unknown" or "other"
+  end
+  if not reqSkill then return "unknown" end
+  if mySkill >= reqSkill then return "trainable" end
+  if (reqSkill - mySkill) <= 35 then return "soon" end
+  return "far"
+end
+
+function K:UntrainedSkillText(prof, reqSkill, mySkill, tier)
+  prof = prof or "?"
+  reqSkill = tonumber(reqSkill)
+  mySkill = tonumber(mySkill)
+  if not reqSkill or reqSkill <= 0 then
+    return "Untrained · " .. prof
+  end
+  if tier == "trainable" then
+    return ("%s %d · ready"):format(prof, reqSkill)
+  end
+  if (tier == "soon" or tier == "far") and mySkill then
+    return ("%s %d (+%d)"):format(prof, reqSkill, math.max(0, reqSkill - mySkill))
+  end
+  return ("%s %d"):format(prof, reqSkill)
+end
+
 local function recipeKey(prof, output)
   return (K:CatalogProf(prof) or "") .. ":" .. tostring(output)
 end
@@ -443,13 +526,19 @@ function K:MaterialPass(opts)
       if canon then myProfs[canon] = true end
     end
   end
+  local skills = self:ProfessionSkills()
+  for prof in pairs(skills) do myProfs[prof] = true end
   local knownByMat, knownOut = self:IndexKnownRecipes()
+  local showUntrained = opts.showUntrained
+  if showUntrained == nil then showUntrained = true end
   return {
     now = time(),
     opts = opts,
     myProfs = myProfs,
     haveMine = next(myProfs) ~= nil,
     untrainedAll = opts.untrained == "all",
+    showUntrained = showUntrained and true or false,
+    skills = skills,
     knownByMat = knownByMat,
     knownOut = knownOut,
     sold = {}, vendor = {}, ah = {}, reagent = {}, resolve = {}, bop = {},
@@ -619,22 +708,31 @@ function K:MaterialRow(itemID, count, opts)
     end
   end
 
-  local catalog = indexCatalog()[itemID] or {}
-  for _, rec in ipairs(catalog) do
-    if not covered[recipeKey(rec.p, rec.o)] and not coveredOut[rec.o] then
-      local allow = ctx.untrainedAll or not ctx.haveMine or ctx.myProfs[rec.p]
-      matWatch[rec.o] = true
-      local show, loaded, display = self:ResolveOutput(rec.o, ctx)
-      if allow and show and (loaded or display) then
-        local value, detail = self:CraftValue(rec, itemID, ctx)
-        detail = detail or {}
-        cands[#cands + 1] = {
-          kind = "untrained", tag = tagOf("untrained", rec.p), value = value,
-          complete = detail.complete, soldPerDay = detail.soldPerDay,
-          name = candName(display, rec.o), rec = rec, prof = rec.p, detail = detail,
-          illiquid = detail.illiquid or detail.pending, unlisted = detail.unlisted, noSales = detail.noSales,
-          bop = detail.bop, pending = detail.pending,
-        }
+  if ctx.showUntrained then
+    local catalog = indexCatalog()[itemID] or {}
+    local skills = ctx.skills or {}
+    for _, rec in ipairs(catalog) do
+      if not covered[recipeKey(rec.p, rec.o)] and not coveredOut[rec.o] then
+        local allow = ctx.untrainedAll or not ctx.haveMine or ctx.myProfs[rec.p]
+        matWatch[rec.o] = true
+        local show, loaded, display = self:ResolveOutput(rec.o, ctx)
+        if allow and show and (loaded or display) then
+          local value, detail = self:CraftValue(rec, itemID, ctx)
+          detail = detail or {}
+          local reqSkill = self:ReqSkill(rec)
+          local mySkill = skills[rec.p]
+          local hasProf = mySkill ~= nil or ctx.myProfs[rec.p]
+          local tier = self:TrainTier(reqSkill, mySkill, hasProf)
+          cands[#cands + 1] = {
+            kind = "untrained", tag = tagOf("untrained", rec.p), value = value,
+            complete = detail.complete, soldPerDay = detail.soldPerDay,
+            name = candName(display, rec.o), rec = rec, prof = rec.p, detail = detail,
+            illiquid = detail.illiquid or detail.pending, unlisted = detail.unlisted, noSales = detail.noSales,
+            bop = detail.bop, pending = detail.pending,
+            reqSkill = reqSkill, mySkill = mySkill, trainTier = tier,
+            skillLabel = self:UntrainedSkillText(rec.p, reqSkill, mySkill, tier),
+          }
+        end
       end
     end
   end
@@ -677,11 +775,30 @@ function K:MaterialRow(itemID, count, opts)
     soldPerDay = best and best.soldPerDay or soldPerDay(itemID, ctx),
     candidates = shown, allCandidates = cands,
   }
+  row.profitable = self:MaterialProfitable(row)
   return row
+end
+
+-- Crafting is profitable when a valid active craft beats dumping the mat (AH/Vendor).
+-- No AH/Vendor price: any positive complete active craft counts.
+function K:MaterialProfitable(row)
+  if not row then return false end
+  local direct, craft
+  for _, c in ipairs(row.allCandidates or row.candidates or {}) do
+    if c and (c.kind == "ah" or c.kind == "vendor") and c.complete and c.value then
+      if not direct or c.value > direct then direct = c.value end
+    elseif c and (c.kind == "known" or c.kind == "alt" or c.kind == "untrained") and activeCand(c) and c.value then
+      if not craft or c.value > craft then craft = c.value end
+    end
+  end
+  if not craft or craft <= 0 then return false end
+  if not direct then return true end
+  return craft > direct
 end
 
 function K:MaterialRows(opts)
   opts = opts or {}
+  self:InvalidateProfessionSkills()
   local ctx = opts.ctx or self:MaterialPass(opts)
   opts.ctx = ctx
   local bags = opts.bags or self:BagMaterials()
@@ -716,9 +833,10 @@ function K:SortMaterialRows(rows, key, dir, get)
   return rows
 end
 
-function K:MaterialsDisplayKey(display, expanded, sort, search, untrained)
+function K:MaterialsDisplayKey(display, expanded, sort, search, untrained, extra)
   local parts = {
     tostring(sort or ""), tostring(search or ""), tostring(untrained or ""), tostring(expanded or ""),
+    tostring(extra or ""),
   }
   for _, e in ipairs(display or {}) do
     if e.kind == "material" and e.row then
@@ -733,6 +851,7 @@ function K:MaterialsDisplayKey(display, expanded, sort, search, untrained)
         "A", tostring(e.row.id), tostring(c.kind), tostring(c.rec and c.rec.o or 0),
         tostring(c.value), tostring(c.name or ""), tostring(c.tag or ""),
         tostring(c.complete), tostring(c.unlisted), tostring(c.bop),
+        tostring(c.skillLabel or ""), tostring(c.trainTier or ""),
       }, ":")
     end
   end
