@@ -1231,7 +1231,8 @@ end
 -- A money column: each amount is one right-aligned piece of text, so every row ends on
 -- the column's edge, with the unit letters in grey so the digits stand out. One
 -- W.MoneyColumn is shared by that column's cells in every row: it shows copper only
--- when nothing in the column reaches 1 gold.
+-- when nothing in the column reaches 1 gold. A coin left off is rounded into the
+-- nearest coin still shown (1s 50c -> 2s, 99s 99c -> 1g, 999g 99s -> 1,000g).
 
 function W.MoneyColumn()
   local col = { copper = true }
@@ -1264,6 +1265,16 @@ function W.MoneyCell(r, right, column, size)
     copper = math.floor(copper + 0.5)
     local pre = copper < 0 and "-" or (sign and "+" or "")
     copper = math.abs(copper)
+    -- Gold amounts never show copper; from 1,000g silver goes too. A column that
+    -- hid copper (some row reached 1g) drops it from 1s up. Amounts under 1s still
+    -- show copper: there is no higher coin on that row yet. Round to the nearest
+    -- coin still shown so a dropped remainder isn't truncated away.
+    local nearestGold = math.floor(copper / 10000 + 0.5)
+    if copper >= 10000000 or nearestGold >= 1000 then
+      copper = nearestGold * 10000
+    elseif copper >= 10000 or (not self.column.copper and copper >= 100) then
+      copper = math.floor(copper / 100 + 0.5) * 100
+    end
     local gv, sv, cv = math.floor(copper / 10000), math.floor((copper % 10000) / 100), copper % 100
     local out
     if gv >= 1000 then

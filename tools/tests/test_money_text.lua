@@ -60,9 +60,9 @@ local row = {}
 local cell = W.MoneyCell(row, -10, W.MoneyColumn())
 translated = 0
 cell:SetMoney(125050)
-assert(cell.text == "12" .. G .. " 50" .. S, cell.text)
+assert(cell.text == "12" .. G .. " 51" .. S, cell.text) -- 50c rounds into silver
 cell:SetMoney(-12345678, true)
-assert(cell.text == "-1,234" .. G, cell.text)
+assert(cell.text == "-1,235" .. G, cell.text) -- 56s 78c rounds into gold
 cell:SetMoney(250, true)
 assert(cell.text == "+2" .. S .. " 50" .. Cu, cell.text)
 cell:SetMoney(nil)
