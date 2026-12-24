@@ -146,6 +146,7 @@ Test trading ideas on past prices, then rank the items they worked on.
 ### Crafting (`/goon2`)
 - **Recipes:** every recipe you know with cost to craft, what it sells for after the AH cut, **profit**, **margin** and how fast it sells. Click a recipe to expand it: each reagent with quantity, price each, where the price came from (AH or vendor) and the line cost, then the total. Filter by profession, show **Profitable only**, sort by profit, margin or sold per day.
 - **Overview:** how all your recipes perform: profitable count, median margin, daily profit pool, crafted items you actually sold, a 14-day margin chart, each profession, and which recipes are getting more or less profitable than last week.
+- **Materials:** crafting materials in your bags (trade goods and reagents). Each row picks the best of vendoring, selling on the AH after the cut, crafting with a recipe you or an alt on the realm knows, and crafting with a recipe you have not trained. Value is per unit of the bag material. Click a row for the ranked breakdown, reagent costs and daily volume. Untrained recipes can be limited to your professions or shown for every profession.
 - Recipes are learned when you open each profession window once. Vendor prices (vials, thread...) are learned when you open a vendor, so reagents use the cheaper of the vendor and the AH.
 
 ### Auctions

@@ -41,6 +41,8 @@ Looter.lua
 Tooltip.lua
 Ledger.lua
 Crafting.lua
+Crafting\Catalog.lua
+CraftingMaterials.lua
 Import.lua
 TSM.lua
 Sync.lua
@@ -79,6 +81,7 @@ UI\BankValue.lua
 UI\BagValue.lua
 UI\Craft.lua
 UI\CraftOverview.lua
+UI\CraftMaterials.lua
 UI\Auctions.lua
 UI\Portfolio.lua
 UI\Ledger.lua
