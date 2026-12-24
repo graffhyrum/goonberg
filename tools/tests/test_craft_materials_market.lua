@@ -46,6 +46,7 @@ fi.GetItemInfo = function(id)
   return names[id], nil, 1, 1, 1, nil, nil, nil, nil, nil, sell, 7, 0, bindType[id] or 0
 end
 fi.GetItemInfoInstant = function(id)
+  if id == UNNAMED then return nil end
   return id, nil, nil, nil, nil, 7, 0
 end
 
@@ -182,5 +183,61 @@ end
 assert(not (row.best.rec and row.best.rec.o == UNNAMED), "unnamed output won best")
 assert(row.best.kind == "ah" or row.best.kind == "vendor",
   "Elemental Flux best should be AH or vendor, got " .. tostring(row.best.tag))
+
+-- Cold cache: GetItemInfo nil, GetItemInfoInstant knows the item. Request a load;
+-- after the cache fills, valid crafts appear. Truly missing items stay skipped.
+local cacheReady = false
+local loads = {}
+local prevInfo, prevName = fi.GetItemInfo, fi.ItemName
+fi.GetItemInfo = function(id)
+  if id == UNNAMED then return nil end
+  if not cacheReady and (id == CORD or id == VEST or id == 2570) then return nil end
+  return prevInfo(id)
+end
+fi.ItemName = function(_, id)
+  loads[id] = (loads[id] or 0) + 1
+  if cacheReady then return prevName(_, id) end
+  local it = realm.items[id]
+  if it and it.n and it.n ~= "" and not tostring(it.n):match("^Item %d+$") then return it.n end
+  return "Item " .. id, true
+end
+realm.recipes["Main-Realm"] = {
+  Tailoring = {
+    [7630] = { o = VEST, n = 1, r = { BOLT, 3, THREAD, 1, 6260, 1 }, name = "Blue Linen Vest" },
+  },
+}
+listed(BOLT, 50, 30)
+listed(VEST, 1200, 4)
+-- SavedVariables name for the vest, still not in the client cache
+realm.items[VEST].n = "Blue Linen Vest"
+row = K:MaterialRow(BOLT, 20, { untrained = "all" })
+assert(loads[VEST] and loads[VEST] > 0, "cold cache did not request a load for Blue Linen Vest")
+assert(loads[CORD] and loads[CORD] > 0, "cold cache did not request a load for Cloudy Stormsewn Cord")
+local vestPending
+for _, c in ipairs(row.allCandidates) do
+  if c.rec and c.rec.o == VEST then vestPending = c end
+  assert(not (c.rec and c.rec.o == UNNAMED), "missing item 273948 appeared during cold cache")
+  assert(not (c.name and c.name:match("^Item %d+$")), "cold cache rendered " .. tostring(c.name))
+end
+assert(vestPending and vestPending.name == "Blue Linen Vest", "stored SavedVariables name should still display")
+assert(vestPending.pending, "unloaded vest should be pending")
+assert(not (row.best.rec and row.best.pending), "pending craft won best before GetItemInfo loaded")
+assert(row.best.kind == "ah" or row.best.kind == "vendor",
+  "cold cache best should stay Vendor/AH until crafts load, got " .. tostring(row.best.tag))
+
+cacheReady = true
+fi.GetItemInfo = prevInfo
+fi.ItemName = prevName
+-- FI_ITEM_LOADED refresh: names are cached now
+row = K:MaterialRow(BOLT, 20, { untrained = "all" })
+local sawVest, sawCord = false, false
+for _, c in ipairs(row.allCandidates) do
+  if c.rec and c.rec.o == VEST then sawVest = true; assert(not c.pending, "vest still pending after load") end
+  if c.rec and c.rec.o == CORD then sawCord = true end
+  assert(not (c.rec and c.rec.o == UNNAMED), "missing item appeared after load")
+  assert(c.name ~= "Item 273948", "rendered Item 273948")
+end
+assert(sawVest, "Blue Linen Vest missing after GetItemInfo resolved")
+assert(sawCord, "Cloudy Stormsewn Cord missing after GetItemInfo resolved")
 
 print("ok")

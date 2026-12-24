@@ -189,12 +189,36 @@ local function recipeIdent(prof, rec)
   return recipeKey(prof, rec.o) .. ":" .. tostring(rec.n or 1) .. ":" .. table.concat(r, ",")
 end
 
--- A real client name, not the "Item 123" placeholder used while the item is unknown.
-function K:HasItemName(itemID)
+local function realName(name)
+  return type(name) == "string" and name ~= "" and not name:match("^Item %d+$")
+end
+
+-- Ask the client to cache an item. FI:ItemName already does this and fires FI_ITEM_LOADED.
+local function requestItemLoad(itemID)
+  if FI.ItemName then FI:ItemName(itemID) end
+end
+
+-- Whether a craft output can be shown, and whether GetItemInfo has it cached.
+-- Uncached but real items request a load so Materials can refresh on FI_ITEM_LOADED.
+-- Returns show, loaded, displayName.
+function K:ResolveOutput(itemID)
   if not itemID then return false end
   local name = FI.GetItemInfo and FI.GetItemInfo(itemID)
-  if type(name) == "string" and name ~= "" and not name:match("^Item %d+$") then return true end
-  return false
+  if realName(name) then return true, true, name end
+  if FI.GetItemInfoInstant and not FI.GetItemInfoInstant(itemID) then
+    return false -- truly missing from this client, e.g. 273948
+  end
+  requestItemLoad(itemID)
+  local it = FI:Item(itemID)
+  local stored = it and it.n
+  if realName(stored) then return true, false, stored end
+  return true, false, nil
+end
+
+-- A real client name, not the "Item 123" placeholder used while the item is unknown.
+function K:HasItemName(itemID)
+  local show, loaded = self:ResolveOutput(itemID)
+  return show and loaded
 end
 
 -- bindType: 0 none, 1 pickup, 2 equip, 3 use, 4 quest (GetItemInfo's 14th value)
@@ -234,12 +258,18 @@ function K:CraftValue(rec, matID)
   local realm = FI:Realm()
   local it = FI:Item(rec.o)
   local spd = soldPerDay(rec.o)
-  local bop = self:IsBoP(rec.o)
+  local _, loaded = self:ResolveOutput(rec.o)
+  -- bindType is only known once GetItemInfo has cached the item
+  local bop = loaded and self:IsBoP(rec.o)
   local listedOut = unlisted(it, realm)
   local noSales = it and (it.qty or 0) == 0 and spd == 0
   local illiquid = (not bop) and (listedOut or noSales)
+  local pending = not loaded
   local net, unit, from
-  if bop or illiquid then
+  if pending then
+    -- bind and sell price are unknown until the item loads: do not AH-value it
+    net, unit, from = nil, nil, nil
+  elseif bop or illiquid then
     -- never AH/TSM: BoP cannot be sold, and an unlisted stale price is not a sale
     unit = self:VendorSell(rec.o)
     if unit then net, from = unit, "vendor" end
@@ -251,7 +281,7 @@ function K:CraftValue(rec, matID)
     net = net and net * made or nil, unit = unit, sellFrom = from,
     soldPerDay = spd, output = rec.o, made = made,
     bop = bop or nil, unlisted = listedOut or nil, noSales = noSales or nil,
-    illiquid = illiquid or nil,
+    illiquid = illiquid or nil, pending = pending or nil,
   }
   detail.complete = missing == 0 and detail.net ~= nil
   if not detail.complete then return nil, detail end
@@ -321,15 +351,17 @@ function K:MaterialRow(itemID, count, opts)
       local ident = recipeIdent(k.prof, k.rec)
       if not seenIdent[ident] then
         seenIdent[ident] = true
-        if self:HasItemName(k.rec.o) then
+        local show, loaded, display = self:ResolveOutput(k.rec.o)
+        if show and (loaded or display) then
           local value, detail = self:CraftValue(k.rec, itemID)
           local kind = k.mine and "known" or "alt"
           covered[recipeKey(k.prof, k.rec.o)] = true
           cands[#cands + 1] = {
             kind = kind, tag = tagOf(kind, k.prof), value = value, complete = detail.complete,
-            soldPerDay = detail.soldPerDay, name = FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
+            soldPerDay = detail.soldPerDay, name = display or FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
             recipeID = k.recipeID, who = k.who, detail = detail,
-            illiquid = detail.illiquid, unlisted = detail.unlisted, noSales = detail.noSales, bop = detail.bop,
+            illiquid = detail.illiquid or detail.pending, unlisted = detail.unlisted, noSales = detail.noSales,
+            bop = detail.bop, pending = detail.pending,
           }
         end
       end
@@ -340,13 +372,15 @@ function K:MaterialRow(itemID, count, opts)
   for _, rec in ipairs(catalog) do
     if not covered[recipeKey(rec.p, rec.o)] then
       local allow = untrainedAll or not haveMine or myProfs[rec.p]
-      if allow and self:HasItemName(rec.o) then
+      local show, loaded, display = self:ResolveOutput(rec.o)
+      if allow and show and (loaded or display) then
         local value, detail = self:CraftValue(rec, itemID)
         cands[#cands + 1] = {
           kind = "untrained", tag = tagOf("untrained", rec.p), value = value,
           complete = detail.complete, soldPerDay = detail.soldPerDay,
-          name = FI:ItemName(rec.o), rec = rec, prof = rec.p, detail = detail,
-          illiquid = detail.illiquid, unlisted = detail.unlisted, noSales = detail.noSales, bop = detail.bop,
+          name = display or FI:ItemName(rec.o), rec = rec, prof = rec.p, detail = detail,
+          illiquid = detail.illiquid or detail.pending, unlisted = detail.unlisted, noSales = detail.noSales,
+          bop = detail.bop, pending = detail.pending,
         }
       end
     end
