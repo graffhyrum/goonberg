@@ -373,13 +373,48 @@ function FI:Print(msg, ...)
   DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Goonberg Terminal|r: " .. tostring(msg))
 end
 
+-- Half away from zero, so 1.5 -> 2 and -1.5 -> -2.
+local function roundHalfAway(n)
+  if n >= 0 then return math.floor(n + 0.5) end
+  return -math.floor(-n + 0.5)
+end
+
+---Round copper for a compact display that omits lower units.
+---Gold amounts drop copper (nearest silver). 1,000g and up drop silver too (nearest gold).
+---`hideCopperFromSilver`: also drop copper from 1s up (money columns that hide copper).
+---A carry can cross the next tier (99s 50c -> 1g, 999g 99s 50c -> 1,000g).
+---@param copper number
+---@param hideCopperFromSilver boolean?
+---@return integer
+function FI.RoundMoney(copper, hideCopperFromSilver)
+  copper = roundHalfAway(copper)
+  local neg = copper < 0
+  if neg then copper = -copper end
+  while true do
+    local g = math.floor(copper / 10000)
+    local unit
+    if g >= 1000 then
+      unit = 10000
+    elseif g > 0 or (hideCopperFromSilver and copper >= 100) then
+      unit = 100
+    else
+      break
+    end
+    local rounded = math.floor(copper / unit + 0.5) * unit
+    if rounded == copper then break end
+    copper = rounded
+  end
+  return neg and -copper or copper
+end
+
 ---"3g 50s" from copper; `full` always shows every unit ("3g 50s 00c").
+---Compact form rounds omitted units to the nearest shown unit (1g 50c -> 1g 1s).
 ---@param copper number?
 ---@param full boolean?
 ---@return string
 function FI.Money(copper, full)
   if not copper then return "-" end
-  copper = math.floor(copper + 0.5)
+  copper = full and roundHalfAway(copper) or FI.RoundMoney(copper, false)
   local neg = copper < 0
   if neg then copper = -copper end
   local g = math.floor(copper / 10000)
