@@ -179,9 +179,10 @@ def parse_item_craft_html(html, item_id, prof):
     mats_html = mats.group(1) if mats else chunk
     reagents = []
     for slot in re.finditer(
-            r'href="/item/(\d+)/[^"]+"[^>]*class="it-craft-slot".*?(?:<b>(\d+)</b>)?',
+            r'href="/item/(\d+)/[^"]+"[^>]*class="it-craft-slot"[^>]*>(.*?)</a>',
             mats_html, re.S):
-        reagents.extend((int(slot.group(1)), int(slot.group(2) or 1)))
+        count = re.search(r"<b>(\d+)</b>", slot.group(2))
+        reagents.extend((int(slot.group(1)), int(count.group(1)) if count else 1))
     if not reagents:
         return None
     return {"p": prof, "o": int(item_id), "n": 1, "r": reagents, "s": None}

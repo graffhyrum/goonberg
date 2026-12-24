@@ -173,8 +173,8 @@ local function updateMaterial(r, row)
   setColor(r.cells.count, C.text)
   r.cells.tag:SetText(FI.Tr(row.tag or "-"))
   setColor(r.cells.tag, C.text)
-  if row.value then r.cells.value:SetMoney(row.value) else r.cells.value:SetText("-"); setColor(r.cells.value, C.muted) end
-  if row.total then r.cells.total:SetMoney(row.total) else r.cells.total:SetText("-"); setColor(r.cells.total, C.muted) end
+  if row.value then r.cells.value:SetMoney(row.value); setColor(r.cells.value, C.text) else r.cells.value:SetText("-"); setColor(r.cells.value, C.muted) end
+  if row.total then r.cells.total:SetMoney(row.total); setColor(r.cells.total, C.text) else r.cells.total:SetText("-"); setColor(r.cells.total, C.muted) end
   r.cells.sold:SetText(FI.Tr(perDay(row.soldPerDay)))
   setColor(r.cells.sold, C.text)
 end
@@ -198,8 +198,8 @@ local function updateAction(r, cand, row)
   r.cells.tag:SetText(FI.Tr(cand.tag))
   setColor(r.cells.tag, C.soft)
   if cand.complete and cand.value then
-    r.cells.value:SetMoney(cand.value)
-    r.cells.total:SetMoney(cand.value * row.count)
+    r.cells.value:SetMoney(cand.value); setColor(r.cells.value, C.text)
+    r.cells.total:SetMoney(cand.value * row.count); setColor(r.cells.total, C.text)
   else
     r.cells.value:SetText(FI.Tr("needs prices")); setColor(r.cells.value, C.muted)
     r.cells.total:SetText("-"); setColor(r.cells.total, C.muted)

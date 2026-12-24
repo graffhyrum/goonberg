@@ -44,7 +44,8 @@ function fi:ItemName(id) return names[id] or ("Item " .. id) end
 function fi.LastBag() return 0 end
 fi.GetItemInfo = function(id)
   local sell = vendorSell[id]
-  return names[id] or ("Item " .. id), nil, 1, 1, 1, nil, nil, nil, nil, nil, sell
+  -- trailing classID 7 must not become tonumber's base (sell 50, class 7 -> 35)
+  return names[id] or ("Item " .. id), nil, 1, 1, 1, nil, nil, nil, nil, nil, sell, 7, 0, 0
 end
 fi.GetItemInfoInstant = function(id)
   if id == PEARL then return id, nil, nil, nil, nil, 7, 0 end -- trade goods
@@ -135,6 +136,7 @@ for _, c in ipairs(row.allCandidates) do
   if c.kind == "known" and c.rec.o == DAGGER then byKind.known = c end
   if c.kind == "untrained" and c.rec.o == GAUNTLETS then byKind.untrained = c end
 end
+assert(K:VendorSell(PEARL) == 50, "vendor sell used classID as tonumber base: " .. tostring(K:VendorSell(PEARL)))
 assert(byKind.vendor and byKind.vendor.value == 50, "vendor " .. tostring(byKind.vendor and byKind.vendor.value))
 assert(byKind.ah and math.abs(byKind.ah.value - 190) < 0.01, "AH net " .. tostring(byKind.ah and byKind.ah.value))
 assert(byKind.known and byKind.known.complete, "known craft incomplete")
@@ -184,6 +186,34 @@ end
 assert(alt and alt.complete, "alt dagger missing")
 assert(alt.tag == "Alt")
 assert(alt.who == "Alt-Realm")
+
+-- Localized profession names still match the English catalog keys
+realm.recipes["Main-Realm"] = { Schmiedekunst = {} }
+row = K:MaterialRow(PEARL, 4, { untrained = "mine" })
+local sawLocalized = false
+for _, c in ipairs(row.allCandidates) do
+  if c.kind == "untrained" and c.prof == "Blacksmithing" then sawLocalized = true end
+end
+assert(sawLocalized, "German Blacksmithing name hid untrained catalog recipes")
+assert(K:CatalogProf("Schmiedekunst") == "Blacksmithing")
+
+-- The same recipe on this character and an alt appears once, as Known
+realm.recipes["Main-Realm"] = {
+  Blacksmithing = {
+    [6517] = { o = DAGGER, n = 1, r = { BRONZE, 6, FLUX, 1, PEARL, 2, GRIND, 2 }, name = "Pearl-handled Dagger" },
+  },
+}
+realm.recipes["Alt-Realm"] = {
+  Blacksmithing = {
+    [6517] = { o = DAGGER, n = 1, r = { BRONZE, 6, FLUX, 1, PEARL, 2, GRIND, 2 }, name = "Pearl-handled Dagger" },
+  },
+}
+row = K:MaterialRow(PEARL, 4, { untrained = "all" })
+local daggerN, daggerKind = 0, nil
+for _, c in ipairs(row.allCandidates) do
+  if c.rec and c.rec.o == DAGGER then daggerN = daggerN + 1; daggerKind = c.kind end
+end
+assert(daggerN == 1 and daggerKind == "known", "shared dagger recipe listed " .. daggerN .. " times as " .. tostring(daggerKind))
 
 -- TSM fills an AH price Goonberg does not have
 realm.items[PEARL] = nil

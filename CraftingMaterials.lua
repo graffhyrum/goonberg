@@ -62,7 +62,7 @@ end
 -- NPC sell price of one item (GetItemInfo's 11th value), or nil.
 function K:VendorSell(itemID)
   if not itemID or not FI.GetItemInfo then return nil end
-  local p = tonumber(select(11, FI.GetItemInfo(itemID)))
+  local p = tonumber((select(11, FI.GetItemInfo(itemID))))
   if p and p > 0 then return p end
 end
 
@@ -152,8 +152,41 @@ function K:KnownRecipeList()
   return out
 end
 
+-- Catalog entries use English profession names. Scanned recipes use the client's
+-- localized professionName, so comparisons go through this map.
+local PROF_ALIAS = {
+  Alchemy = "Alchemy", Alchimie = "Alchemy", Alchemie = "Alchemy", Alquimia = "Alchemy",
+  ["炼金术"] = "Alchemy", ["炼金"] = "Alchemy", ["鍊金術"] = "Alchemy",
+  Blacksmithing = "Blacksmithing", Schmiedekunst = "Blacksmithing", ["Herrería"] = "Blacksmithing",
+  ["锻造"] = "Blacksmithing", ["鍛造"] = "Blacksmithing", Forge = "Blacksmithing",
+  Enchanting = "Enchanting", Verzauberkunst = "Enchanting", Encantamiento = "Enchanting",
+  ["附魔"] = "Enchanting", Enchantement = "Enchanting",
+  Engineering = "Engineering", Ingenieurskunst = "Engineering", ["Ingeniería"] = "Engineering",
+  ["工程学"] = "Engineering", ["工程學"] = "Engineering",
+  Leatherworking = "Leatherworking", Lederverarbeitung = "Leatherworking", ["Peletería"] = "Leatherworking",
+  ["制皮"] = "Leatherworking", ["製皮"] = "Leatherworking",
+  Tailoring = "Tailoring", Schneiderei = "Tailoring", ["Sastrería"] = "Tailoring",
+  ["裁缝"] = "Tailoring", ["裁縫"] = "Tailoring", Costura = "Tailoring",
+  Mining = "Mining", Bergbau = "Mining", ["Minería"] = "Mining",
+  ["采矿"] = "Mining", ["採礦"] = "Mining",
+  Cooking = "Cooking", Kochkunst = "Cooking", Cocina = "Cooking",
+  ["烹饪"] = "Cooking", ["烹飪"] = "Cooking",
+  ["First Aid"] = "First Aid", ["Erste Hilfe"] = "First Aid", ["Primeros auxilios"] = "First Aid",
+  ["急救"] = "First Aid",
+}
+
+function K:CatalogProf(name)
+  if not name then return nil end
+  return PROF_ALIAS[name] or name
+end
+
 local function recipeKey(prof, output)
-  return (prof or "") .. ":" .. tostring(output)
+  return (K:CatalogProf(prof) or "") .. ":" .. tostring(output)
+end
+
+local function recipeIdent(prof, rec)
+  local r = rec.r or {}
+  return recipeKey(prof, rec.o) .. ":" .. tostring(rec.n or 1) .. ":" .. table.concat(r, ",")
 end
 
 -- Implied copper per unit of `matID` if you craft `rec` and sell the output on the AH.
@@ -211,7 +244,7 @@ function K:MaterialRow(itemID, count, opts)
   opts = opts or {}
   local untrainedAll = opts.untrained == "all"
   local myProfs = {}
-  for _, p in ipairs(self:Professions()) do myProfs[p] = true end
+  for _, p in ipairs(self:Professions()) do myProfs[self:CatalogProf(p)] = true end
   local haveMine = next(myProfs) ~= nil
 
   local cands = {}
@@ -231,17 +264,27 @@ function K:MaterialRow(itemID, count, opts)
   end
 
   local covered = {} -- profession:output already represented by a known/alt recipe
-  for _, k in ipairs(self:KnownRecipeList()) do
+  local seenIdent = {} -- same recipe on this character and an alt: keep one, prefer Known
+  local known = self:KnownRecipeList()
+  table.sort(known, function(a, b)
+    if a.mine ~= b.mine then return a.mine end
+    return (a.who or "") < (b.who or "")
+  end)
+  for _, k in ipairs(known) do
     local used = usedQty(k.rec, itemID)
     if used > 0 then
-      local value, detail = self:CraftValue(k.rec, itemID)
-      local kind = k.mine and "known" or "alt"
-      covered[recipeKey(k.prof, k.rec.o)] = true
-      cands[#cands + 1] = {
-        kind = kind, tag = tagOf(kind, k.prof), value = value, complete = detail.complete,
-        soldPerDay = detail.soldPerDay, name = FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
-        recipeID = k.recipeID, who = k.who, detail = detail,
-      }
+      local ident = recipeIdent(k.prof, k.rec)
+      if not seenIdent[ident] then
+        seenIdent[ident] = true
+        local value, detail = self:CraftValue(k.rec, itemID)
+        local kind = k.mine and "known" or "alt"
+        covered[recipeKey(k.prof, k.rec.o)] = true
+        cands[#cands + 1] = {
+          kind = kind, tag = tagOf(kind, k.prof), value = value, complete = detail.complete,
+          soldPerDay = detail.soldPerDay, name = FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
+          recipeID = k.recipeID, who = k.who, detail = detail,
+        }
+      end
     end
   end
 

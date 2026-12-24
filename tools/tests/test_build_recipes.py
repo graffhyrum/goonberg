@@ -27,8 +27,8 @@ ITEM_HTML = r'''
 <div class="it-craft"><h3>Enchanting</h3>
 <p class="it-craft-label">Reagents</p>
 <div class="it-craft-mats">
-<a href="/item/10940/strange-dust" class="it-craft-slot"><b>1</b></a>
-<a href="/item/3371/empty-vial" class="it-craft-slot"><b>1</b></a>
+<a href="/item/10940/strange-dust" class="it-craft-slot"><span class="it-craft-icon"><b>2</b></span><span>Strange Dust</span></a>
+<a href="/item/3371/empty-vial" class="it-craft-slot"><span class="it-craft-icon"><b>1</b></span><span>Empty Vial</span></a>
 </div>
 <p class="it-craft-label">Recipe</p>
 </div>
@@ -53,7 +53,7 @@ class RecipeParserTests(unittest.TestCase):
         ids = build_recipes.enchanting_item_ids(ENCHANT_HTML)
         self.assertEqual(ids, [20744])
         oil = build_recipes.parse_item_craft_html(ITEM_HTML, 20744, "Enchanting")
-        self.assertEqual(oil["r"], [10940, 1, 3371, 1])
+        self.assertEqual(oil["r"], [10940, 2, 3371, 1])
 
     def test_shipped_catalog_lists_pearl_handled_dagger(self):
         path = os.path.join(HERE, "..", "..", "Crafting", "Catalog.lua")
@@ -62,6 +62,7 @@ class RecipeParserTests(unittest.TestCase):
         with open(os.path.join(HERE, "test_craft_materials.lua"), encoding="utf-8") as f:
             self.assertIn("Small Lustrous Pearl", f.read())
         self.assertIn('{ p = "Blacksmithing", o = 5540, n = 1, r = { 2841, 6, 3466, 1, 5498, 2, 3478, 2 }', text)
+        self.assertIn('{ p = "Enchanting", o = 16207, n = 1, r = { 16206, 1, 13926, 1, 16204, 10, 16203, 4, 14343, 4, 14344, 2 }', text)
         self.assertGreater(text.count('{ p = "'), 1000)
 
 
