@@ -432,7 +432,7 @@ function K:Build(parent)
   self.frame = tab
   self.rows = {}
 
-  local views = W.Choice(tab, { "Overview", "Recipes" }, "seg", function(v) K.view = v; K:Refresh() end, 26)
+  local views = W.Choice(tab, { "Overview", "Recipes", "Materials" }, "seg", function(v) K.view = v; K:Refresh() end, 26)
   views:SetPoint("TOPLEFT", 16, -16)
   views:Select(self.view)
   self.viewChoice = views
@@ -487,6 +487,7 @@ function K:Build(parent)
   self.recipeParts = { self.profBar, hint, only, search, tbl }
   self.detail:Hide() -- details now open in place under each recipe
   self.overview = self:BuildOverview(tab)
+  self.materials = self:BuildMaterials(tab)
   tab.Refresh = function() K:Refresh() end
   return tab
 end
@@ -508,10 +509,13 @@ end
 function K:Refresh()
   if not self.frame then return end
   local ov = self.view == "Overview"
+  local mats = self.view == "Materials"
   self.viewChoice:Select(self.view)
-  for _, part in ipairs(self.recipeParts) do part:SetShown(not ov) end
+  for _, part in ipairs(self.recipeParts) do part:SetShown(not ov and not mats) end
   self.overview:SetShown(ov)
+  if self.materials then self.materials:SetShown(mats) end
   if ov then return self:RefreshOverview() end
+  if mats then return self:RefreshMaterials() end
   self:BuildProfBar()
   local all = FI.Crafting:Rows(self.prof)
   local rows = {}
@@ -570,4 +574,9 @@ end)
 -- recipe names the game hadn't loaded yet
 FI:On("FI_ITEM_LOADED", function()
   FI:Debounce("craftNames", 0.5, function() if K.frame and K.frame:IsVisible() then K:Refresh() end end)
+end)
+FI:On("BAG_UPDATE_DELAYED", function()
+  FI:Debounce("craftBags", 0.3, function()
+    if K.frame and K.frame:IsVisible() and K.view == "Materials" then K:Refresh() end
+  end)
 end)

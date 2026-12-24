@@ -14,6 +14,7 @@ local ADDON, ns = ...
 ---@field SetMinimapButton fun(self: GoonbergTerminal, show: boolean)  UI/Minimap.lua
 ---@field NoDisenchant table<integer, true>  gear that can't be disenchanted (Disenchant/NoDE.lua, generated)
 ---@field LootData table           dungeon loot tables (Loot/Data.lua, generated)
+---@field RecipeCatalog table      Classic/Forever recipes that make an item (Crafting/Catalog.lua, generated)
 ---@field Alerts GT.Alerts
 ---@field Crafting GT.Crafting
 ---@field Deals GT.Deals

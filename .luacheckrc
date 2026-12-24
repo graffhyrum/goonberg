@@ -9,7 +9,7 @@ unused_args = false
 ignore = { "432/self" }
 
 -- Generated data files (rebuilt by the scripts in tools/)
-exclude_files = { "Seed/Data.lua", "Loot/Data.lua", "Disenchant/NoDE.lua", ".luals/", "dist/", "tools/tests/" }
+exclude_files = { "Seed/Data.lua", "Loot/Data.lua", "Disenchant/NoDE.lua", "Disenchant/Tables.lua", "Crafting/Catalog.lua", ".luals/", "dist/", "tools/tests/" }
 
 -- Globals the addon creates
 globals = {
@@ -73,4 +73,5 @@ read_globals = {
   "GetNumLootItems", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo",
   "EJ_GetNumTiers", "EJ_SelectTier", "EJ_GetInstanceByIndex", "EJ_SelectInstance",
   "EJ_GetEncounterInfoByIndex", "EJ_SelectEncounter", "EJ_GetNumLoot", "EJ_GetLootInfoByIndex",
+  "NUM_BAG_SLOTS", "NUM_TOTAL_EQUIPPED_BAG_SLOTS", "NUM_REAGENTBAG_SLOTS",
 }

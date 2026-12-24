@@ -734,6 +734,7 @@ local CHECKS = {
   { "loot" },
   { "chart", "Chart", function(v) FI.ChartTab.view = v end }, { "chart", "Profile", function(v) FI.ChartTab.view = v end },
   { "craft", "Overview", function(v) FI.CraftTab.view = v end }, { "craft", "Recipes", function(v) FI.CraftTab.view = v end },
+  { "craft", "Materials", function(v) FI.CraftTab.view = v end },
   { "pnl", "Summary", function(v) FI.PnLTab.view = v end }, { "pnl", "Positions", function(v) FI.PnLTab.view = v end },
   { "ledger", "Trades", function(v) FI.LedgerTab.view = v end }, { "ledger", "By item", function(v) FI.LedgerTab.view = v end },
   { "income", "Income", function(v) FI.IncomeTab.view = v end }, { "income", "Trades", function(v) FI.IncomeTab.view = v end },

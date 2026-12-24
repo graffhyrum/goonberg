@@ -3034,3 +3034,28 @@ x0 posts nothing: give how many (x20), or leave it out for all of it. Nothing wa
 |cff9e998fProfit Now and Change compare market prices now and 7 days ago. The recipe list's profit is what the cheapest listings give now.|r
 |cff9e998fWhat's on the AH counts at its own auction house's price (or its buyout, where that has none).|r
 ·  not enough listed
+%d materials  ·  value/ea is per unit of the bag item  ·  AH and crafts after the %s AH cut  ·  untrained recipes: %s
+%s knows this recipe.
+AH Direct
+Action
+All professions
+Craft sells for (after cut)
+In bags
+Material
+My professions
+Needs prices for the crafted item or the other reagents.
+No crafting materials in your bags.
+No materials match.
+Other reagents
+This material used
+Trade goods and reagents show up here, with the best of vendor, AH, and crafts.
+Untrained · %s
+Untrained: learn %s to craft this.
+Value per %s
+Value per unit
+Volume / day
+all professions
+the profession
+your professions
+|cff9e998fClick to rank vendor, AH and crafts.|r
+|cff9e998fValue/ea is what one of this material is worth under that action, after the AH cut on anything you sell.|r
