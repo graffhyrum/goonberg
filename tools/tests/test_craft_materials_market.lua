@@ -194,8 +194,10 @@ fi.GetItemInfo = function(id)
   if not cacheReady and (id == CORD or id == VEST or id == 2570) then return nil end
   return prevInfo(id)
 end
-fi.ItemName = function(_, id)
+fi.RequestItemLoad = function(_, id)
   loads[id] = (loads[id] or 0) + 1
+end
+fi.ItemName = function(_, id)
   if cacheReady then return prevName(_, id) end
   local it = realm.items[id]
   if it and it.n and it.n ~= "" and not tostring(it.n):match("^Item %d+$") then return it.n end
@@ -228,6 +230,7 @@ assert(row.best.kind == "ah" or row.best.kind == "vendor",
 cacheReady = true
 fi.GetItemInfo = prevInfo
 fi.ItemName = prevName
+fi.RequestItemLoad = nil
 -- FI_ITEM_LOADED refresh: names are cached now
 row = K:MaterialRow(BOLT, 20, { untrained = "all" })
 local sawVest, sawCord = false, false
@@ -239,5 +242,74 @@ for _, c in ipairs(row.allCandidates) do
 end
 assert(sawVest, "Blue Linen Vest missing after GetItemInfo resolved")
 assert(sawCord, "Cloudy Stormsewn Cord missing after GetItemInfo resolved")
+local warmBest, warmVest = row.best.kind, sawVest
+
+-- (a) GetItemInfo nil, SavedVariables already has the name: still request the load
+loads = {}
+cacheReady = false
+fi.GetItemInfo = function(id)
+  if id == UNNAMED then return nil end
+  if not cacheReady and (id == CORD or id == VEST or id == 2570) then return nil end
+  return prevInfo(id)
+end
+fi.RequestItemLoad = function(_, id) loads[id] = (loads[id] or 0) + 1 end
+realm.items[VEST].n = "Blue Linen Vest"
+row = K:MaterialRow(BOLT, 20, { untrained = "all" })
+assert(loads[VEST] and loads[VEST] > 0, "saved-name vest did not request a client load")
+assert(realm.items[VEST].n == "Blue Linen Vest", "saved vest name changed before load")
+cacheReady = true
+fi.GetItemInfo = prevInfo
+row = K:MaterialRow(BOLT, 20, { untrained = "all" })
+local vestAfter = false
+for _, c in ipairs(row.allCandidates) do
+  if c.rec and c.rec.o == VEST then vestAfter = true; assert(not c.pending) end
+end
+assert(vestAfter and row.best.kind == warmBest, "saved-name cold cache did not match warm cache")
+
+-- (b) GetItemInfo returns "Item <id>" while SavedVariables has the real name
+loads = {}
+cacheReady = false
+fi.GetItemInfo = function(id)
+  if id == UNNAMED then return nil end
+  if not cacheReady and (id == CORD or id == VEST or id == 2570) then
+    return "Item " .. id
+  end
+  return prevInfo(id)
+end
+fi.RequestItemLoad = function(_, id) loads[id] = (loads[id] or 0) + 1 end
+realm.items[VEST].n = "Blue Linen Vest"
+-- Core ItemName must not treat the placeholder as loaded or overwrite the saved name
+local coreFi, env = dofile("tools/tests/addon.lua")
+local coreRealm = { items = { [VEST] = { n = "Blue Linen Vest" } } }
+env.SlashCmdList = {}
+env.GetItemInfo = function(id) return "Item " .. id end
+local loadsCore = 0
+env.Item = {
+  CreateFromItemID = function(_, id)
+    return {
+      ContinueOnItemLoad = function() loadsCore = loadsCore + 1 end,
+    }
+  end,
+}
+coreFi.load("Core")
+function coreFi:Realm() return coreRealm end
+local shown = coreFi:ItemName(VEST)
+assert(shown == "Blue Linen Vest", "placeholder overwrote display name: " .. tostring(shown))
+assert(coreRealm.items[VEST].n == "Blue Linen Vest", "placeholder overwrote SavedVariables name")
+assert(loadsCore == 1, "placeholder name did not request a client load")
+coreFi:ItemName(VEST)
+assert(loadsCore == 1, "item load requested twice")
+
+row = K:MaterialRow(BOLT, 20, { untrained = "all" })
+assert(loads[VEST] and loads[VEST] > 0, "placeholder vest did not request a client load")
+assert(realm.items[VEST].n == "Blue Linen Vest", "materials scan overwrote saved vest name")
+cacheReady = true
+fi.GetItemInfo = prevInfo
+row = K:MaterialRow(BOLT, 20, { untrained = "all" })
+vestAfter = false
+for _, c in ipairs(row.allCandidates) do
+  if c.rec and c.rec.o == VEST then vestAfter = true; assert(c.name == "Blue Linen Vest") end
+end
+assert(vestAfter and row.best.kind == warmBest, "placeholder cold cache did not match warm cache")
 
 print("ok")

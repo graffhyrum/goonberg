@@ -193,9 +193,14 @@ local function realName(name)
   return type(name) == "string" and name ~= "" and not name:match("^Item %d+$")
 end
 
--- Ask the client to cache an item. FI:ItemName already does this and fires FI_ITEM_LOADED.
+-- Ask the client to cache an item even when SavedVariables already has a name.
+-- FI:ItemName returns early on a saved name and would skip the load.
 local function requestItemLoad(itemID)
-  if FI.ItemName then FI:ItemName(itemID) end
+  if FI.RequestItemLoad then
+    FI:RequestItemLoad(itemID)
+  elseif FI.ItemName then
+    FI:ItemName(itemID)
+  end
 end
 
 -- Whether a craft output can be shown, and whether GetItemInfo has it cached.

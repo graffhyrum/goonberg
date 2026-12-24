@@ -492,6 +492,23 @@ end
 -- ---------------------------------------------------------------------------
 local pendingNames = {}
 
+-- Ask the client to cache an item. Deduped: one request until FI_ITEM_LOADED.
+-- A saved name is not a loaded item: bind type and sell price still need the cache.
+function FI:RequestItemLoad(itemID)
+  if not itemID or pendingNames[itemID] then return end
+  if not (Item and Item.CreateFromItemID) then return end
+  pendingNames[itemID] = true
+  local item = Item:CreateFromItemID(itemID)
+  item:ContinueOnItemLoad(function()
+    pendingNames[itemID] = nil
+    FI:Fire("FI_ITEM_LOADED", itemID)
+  end)
+end
+
+local function placeholderName(name)
+  return type(name) == "string" and name:match("^Item %d+$")
+end
+
 -- While the game is still loading an item it returns "Item <id>" and true; anything
 -- that keeps the name should look it up again once FI_ITEM_LOADED fires.
 ---@param itemID integer
@@ -499,7 +516,9 @@ local pendingNames = {}
 ---@return boolean? loading
 function FI:ItemName(itemID)
   local name = FI.GetItemInfo(itemID)
-  if name then
+  -- "Item <id>" is the loading placeholder, not a real name: never save it over
+  -- a name already in SavedVariables, and still ask the client to finish the load.
+  if name and not placeholderName(name) then
     local realm = self:Realm()
     local it = realm and realm.items[itemID]
     if it and it.n ~= name then
@@ -508,17 +527,10 @@ function FI:ItemName(itemID)
     end
     return name
   end
+  self:RequestItemLoad(itemID)
   local realm = self:Realm()
   local it = realm and realm.items[itemID]
-  if it and it.n then return it.n end
-  if not pendingNames[itemID] and Item and Item.CreateFromItemID then
-    pendingNames[itemID] = true
-    local item = Item:CreateFromItemID(itemID)
-    item:ContinueOnItemLoad(function()
-      pendingNames[itemID] = nil
-      FI:Fire("FI_ITEM_LOADED", itemID)
-    end)
-  end
+  if it and it.n and not placeholderName(it.n) then return it.n, true end
   return "Item " .. itemID, true
 end
 
