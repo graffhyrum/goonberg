@@ -3059,3 +3059,9 @@ the profession
 your professions
 |cff9e998fClick to rank vendor, AH and crafts.|r
 |cff9e998fValue/ea is what one of this material is worth under that action, after the AH cut on anything you sell.|r
+unlisted
+no sales
+BoP
+unlisted: none listed in your latest scan, so this craft cannot beat an active sale.
+no sales: this output has no recorded sales and none listed.
+BoP: this output binds on pickup, so it is valued at the vendor price, not the AH.

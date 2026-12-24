@@ -9,13 +9,14 @@ local C = FI.colors
 local ROWS, ROW_H = 30, 30
 local TOP = 90
 local COLS = {
-  { key = "count", label = "Bags", r = -430 },
-  { key = "tag", label = "Best", r = -300 },
+  { key = "count", label = "Bags", r = -500 },
+  { key = "tag", label = "Best", r = -340 },
   { key = "value", label = "Value/ea", r = -196 },
   { key = "total", label = "Total", r = -100 },
   { key = "sold", label = "Volume", r = -14 },
 }
-local NAME_RIGHT = -500
+local NAME_RIGHT = -560
+local TAG_W = 150 -- "Untrained · Leatherworking" stays left of Value/ea
 local MONEY = { value = W.MoneyColumn(), total = W.MoneyColumn() }
 
 local PLUS = "Interface\\Buttons\\UI-PlusButton-Up"
@@ -77,6 +78,7 @@ local function makeMatRow(parent)
       local fs = W.Text(r, W.SIZE.cell, C.text, true)
       fs:SetPoint("RIGHT", r, "RIGHT", col.r, 0)
       fs:SetJustifyH("RIGHT")
+      if col.key == "tag" then fs:SetWidth(TAG_W) end
       r.cells[col.key] = fs
     end
   end
@@ -150,6 +152,14 @@ function K:AddActionTip(cand, row)
   if cand.soldPerDay then
     GameTooltip:AddDoubleLine(FI.Tr("Volume / day"), FI.Tr(perDay(cand.soldPerDay)), soft[1], soft[2], soft[3], 1, 1, 1)
   end
+  if cand.unlisted then
+    GameTooltip:AddLine(FI.Tr("unlisted: none listed in your latest scan, so this craft cannot beat an active sale."), C.gold[1], C.gold[2], C.gold[3], true)
+  elseif cand.noSales then
+    GameTooltip:AddLine(FI.Tr("no sales: this output has no recorded sales and none listed."), C.gold[1], C.gold[2], C.gold[3], true)
+  end
+  if cand.bop then
+    GameTooltip:AddLine(FI.Tr("BoP: this output binds on pickup, so it is valued at the vendor price, not the AH."), C.gold[1], C.gold[2], C.gold[3], true)
+  end
   if cand.kind == "untrained" then
     GameTooltip:AddLine(FI.Tr(("Untrained: learn %s to craft this."):format(cand.prof or "the profession")), C.gold[1], C.gold[2], C.gold[3], true)
   elseif cand.kind == "alt" and cand.who then
@@ -192,7 +202,8 @@ local function updateAction(r, cand, row)
   local label = cand.name or cand.tag
   if cand.kind == "vendor" then label = "Vendor"
   elseif cand.kind == "ah" then label = "AH Direct" end
-  r.name:SetText(FI.Tr(label .. "  |cff9e998f" .. cand.tag .. "|r"))
+  local flag = cand.unlisted and "unlisted" or cand.noSales and "no sales" or cand.bop and "BoP"
+  r.name:SetText(FI.Tr(label .. "  |cff9e998f" .. cand.tag .. (flag and (" · " .. flag) or "") .. "|r"))
   r.name:SetTextColor(FI:ItemQualityColor(iconID))
   r.cells.count:SetText("")
   r.cells.tag:SetText(FI.Tr(cand.tag))

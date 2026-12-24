@@ -189,8 +189,33 @@ local function recipeIdent(prof, rec)
   return recipeKey(prof, rec.o) .. ":" .. tostring(rec.n or 1) .. ":" .. table.concat(r, ",")
 end
 
--- Implied copper per unit of `matID` if you craft `rec` and sell the output on the AH.
+-- A real client name, not the "Item 123" placeholder used while the item is unknown.
+function K:HasItemName(itemID)
+  if not itemID then return false end
+  local name = FI.GetItemInfo and FI.GetItemInfo(itemID)
+  if type(name) == "string" and name ~= "" and not name:match("^Item %d+$") then return true end
+  return false
+end
+
+-- bindType: 0 none, 1 pickup, 2 equip, 3 use, 4 quest (GetItemInfo's 14th value)
+function K:BindType(itemID)
+  if not itemID or not FI.GetItemInfo then return 0 end
+  return tonumber((select(14, FI.GetItemInfo(itemID)))) or 0
+end
+
+function K:IsBoP(itemID)
+  local b = self:BindType(itemID)
+  return b == 1 or b == 4
+end
+
+-- Same rule as Crafting.lua: last scan did not see the item listed.
+local function unlisted(it, realm)
+  return it and realm.lastScan and it.seen and it.seen < realm.lastScan and (it.qty or 0) == 0
+end
+
+-- Implied copper per unit of `matID` if you craft `rec` and sell the output.
 -- Other reagents are costed at ReagentPrice; the bag material itself is not charged.
+-- BoP outputs and unlisted / no-sales outputs are not valued as AH sales.
 -- Returns value, detail table (complete, otherCost, net, soldPerDay, missing, used).
 function K:CraftValue(rec, matID)
   local used = usedQty(rec, matID)
@@ -205,12 +230,28 @@ function K:CraftValue(rec, matID)
       if p then other = other + p * qty else missing = missing + 1 end
     end
   end
-  local net, unit, from = self:AHNet(rec.o)
   local made = rec.n or 1
+  local realm = FI:Realm()
+  local it = FI:Item(rec.o)
+  local spd = soldPerDay(rec.o)
+  local bop = self:IsBoP(rec.o)
+  local listedOut = unlisted(it, realm)
+  local noSales = it and (it.qty or 0) == 0 and spd == 0
+  local illiquid = (not bop) and (listedOut or noSales)
+  local net, unit, from
+  if bop or illiquid then
+    -- never AH/TSM: BoP cannot be sold, and an unlisted stale price is not a sale
+    unit = self:VendorSell(rec.o)
+    if unit then net, from = unit, "vendor" end
+  else
+    net, unit, from = self:AHNet(rec.o)
+  end
   local detail = {
     used = used, otherCost = other, missing = missing, reagents = others,
     net = net and net * made or nil, unit = unit, sellFrom = from,
-    soldPerDay = soldPerDay(rec.o), output = rec.o, made = made,
+    soldPerDay = spd, output = rec.o, made = made,
+    bop = bop or nil, unlisted = listedOut or nil, noSales = noSales or nil,
+    illiquid = illiquid or nil,
   }
   detail.complete = missing == 0 and detail.net ~= nil
   if not detail.complete then return nil, detail end
@@ -225,8 +266,12 @@ local function tagOf(kind, prof)
   return "Vendor"
 end
 
+local function activeCand(c)
+  return c and c.complete and c.value and not c.illiquid
+end
+
 local function consider(best, cand)
-  if not cand or not cand.complete or not cand.value then return best end
+  if not activeCand(cand) then return best end
   if not best then return cand end
   if cand.value > best.value then return cand end
   if cand.value == best.value then
@@ -276,14 +321,17 @@ function K:MaterialRow(itemID, count, opts)
       local ident = recipeIdent(k.prof, k.rec)
       if not seenIdent[ident] then
         seenIdent[ident] = true
-        local value, detail = self:CraftValue(k.rec, itemID)
-        local kind = k.mine and "known" or "alt"
-        covered[recipeKey(k.prof, k.rec.o)] = true
-        cands[#cands + 1] = {
-          kind = kind, tag = tagOf(kind, k.prof), value = value, complete = detail.complete,
-          soldPerDay = detail.soldPerDay, name = FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
-          recipeID = k.recipeID, who = k.who, detail = detail,
-        }
+        if self:HasItemName(k.rec.o) then
+          local value, detail = self:CraftValue(k.rec, itemID)
+          local kind = k.mine and "known" or "alt"
+          covered[recipeKey(k.prof, k.rec.o)] = true
+          cands[#cands + 1] = {
+            kind = kind, tag = tagOf(kind, k.prof), value = value, complete = detail.complete,
+            soldPerDay = detail.soldPerDay, name = FI:ItemName(k.rec.o), rec = k.rec, prof = k.prof,
+            recipeID = k.recipeID, who = k.who, detail = detail,
+            illiquid = detail.illiquid, unlisted = detail.unlisted, noSales = detail.noSales, bop = detail.bop,
+          }
+        end
       end
     end
   end
@@ -292,18 +340,21 @@ function K:MaterialRow(itemID, count, opts)
   for _, rec in ipairs(catalog) do
     if not covered[recipeKey(rec.p, rec.o)] then
       local allow = untrainedAll or not haveMine or myProfs[rec.p]
-      if allow then
+      if allow and self:HasItemName(rec.o) then
         local value, detail = self:CraftValue(rec, itemID)
         cands[#cands + 1] = {
           kind = "untrained", tag = tagOf("untrained", rec.p), value = value,
           complete = detail.complete, soldPerDay = detail.soldPerDay,
           name = FI:ItemName(rec.o), rec = rec, prof = rec.p, detail = detail,
+          illiquid = detail.illiquid, unlisted = detail.unlisted, noSales = detail.noSales, bop = detail.bop,
         }
       end
     end
   end
 
   table.sort(cands, function(a, b)
+    local aa, ba = activeCand(a), activeCand(b)
+    if aa ~= ba then return aa end
     local av, bv = a.complete and a.value, b.complete and b.value
     if av and bv and av ~= bv then return av > bv end
     if av and not bv then return true end
@@ -313,6 +364,12 @@ function K:MaterialRow(itemID, count, opts)
 
   local best
   for _, c in ipairs(cands) do best = consider(best, c) end
+  -- no active listed option: an illiquid craft may still be the least-bad pick
+  if not best then
+    for _, c in ipairs(cands) do
+      if c.complete and c.value and (not best or c.value > best.value) then best = c end
+    end
+  end
 
   -- keep Vendor, AH, then the top crafts
   local shown, crafts = {}, 0
