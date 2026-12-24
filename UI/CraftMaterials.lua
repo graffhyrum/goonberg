@@ -126,8 +126,11 @@ local function makeMatRow(parent)
     if id and GameTooltip.SetItemByID then GameTooltip:SetItemByID(id) end
     if e.kind == "material" then K:AddMaterialTip(e.row)
     elseif cand then K:AddActionTip(cand, e.row) end
-    GameTooltip:AddLine(tr(e.kind == "material" and "|cff9e998fClick to rank vendor, AH and crafts.|r"
-      or "|cff9e998fClick to open its chart.|r"))
+    local hint = cand and cand.kind == "known" and cand.recipeID
+      and "|cff9e998fClick to show what it takes to craft.|r"
+      or (e.kind == "material" and "|cff9e998fClick to rank vendor, AH and crafts.|r"
+        or "|cff9e998fClick to open its chart.|r")
+    GameTooltip:AddLine(tr(hint))
     GameTooltip:Show()
   end)
   r:SetScript("OnLeave", GameTooltip_Hide)
@@ -141,8 +144,15 @@ local function makeMatRow(parent)
       if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
     elseif e.kind == "material" then
       K:ToggleMaterial(e.row)
-    elseif id and FI.UI and FI.UI.ShowItem then
-      FI.UI:ShowItem(id)
+    else
+      -- A recipe trained on this character opens in the profession window, the
+      -- same way a click in Recipes does; everything else still opens its chart.
+      local opened = cand and cand.kind == "known" and cand.recipeID
+        and FI.Crafting and FI.Crafting.OpenRecipe
+        and FI.Crafting:OpenRecipe(cand.recipeID)
+      if not opened and id and FI.UI and FI.UI.ShowItem then
+        FI.UI:ShowItem(id)
+      end
     end
   end)
   return r

@@ -137,6 +137,7 @@ local function makeRow(parent)
       if link then ChatEdit_InsertLink(link) end
     elseif e.kind == "recipe" then
       K:Toggle(e.row)
+      if FI.Crafting and FI.Crafting.OpenRecipe then FI.Crafting:OpenRecipe(e.row.recipeID) end
     elseif e.kind == "reagent" then
       FI.UI:ShowItem(id)
     else
