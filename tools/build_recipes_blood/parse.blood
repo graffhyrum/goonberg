@@ -1,0 +1,256 @@
+namespace build_recipes
+
+pub struct Prof {
+    pub slug: str,
+    pub name: str,
+}
+
+pub fn professions() -> Vec<Prof> {
+    [
+        Prof { slug: "alchemy", name: "Alchemy" },
+        Prof { slug: "blacksmithing", name: "Blacksmithing" },
+        Prof { slug: "enchanting", name: "Enchanting" },
+        Prof { slug: "engineering", name: "Engineering" },
+        Prof { slug: "leatherworking", name: "Leatherworking" },
+        Prof { slug: "tailoring", name: "Tailoring" },
+        Prof { slug: "mining", name: "Mining" },
+        Prof { slug: "cooking", name: "Cooking" },
+        Prof { slug: "first-aid", name: "First Aid" },
+    ]
+}
+
+pub struct Recipe {
+    pub p: str,
+    pub o: i64,
+    pub n: f64,
+    pub r: Vec<i64>,
+    pub s: Option<i64>,
+}
+
+priv fn json_int(n: std.json.DocNode) -> Option<i64> {
+    n.as_i64()
+}
+
+priv fn json_number(n: std.json.DocNode) -> Option<f64> {
+    if n.as_i64() is .Some(i) { return .Some(i.to_f64()) }
+    n.as_f64()
+}
+
+priv fn json_truthy(n: std.json.DocNode) -> bool {
+    if n.is_null() { return false }
+    if n.as_bool() is .Some(b) { return b }
+    if json_number(n) is .Some(v) { return v != 0.0 }
+    if n.as_str() is .Some(s) { return !s.is_empty() }
+    if n.is_array() || n.is_object() { return n.len() > 0 }
+    true
+}
+
+// Python: `g.get("count") or 1`, then isinstance (int, float) and > 0, then int(count).
+priv fn reagent_count(g: std.json.DocNode) -> Option<i64> {
+    let raw = g.get("count")
+    let value = if raw is .None { 1.0 }
+        else if raw is .Some(c) {
+            if !json_truthy(c) { 1.0 }
+            else if json_number(c) is .Some(v) { v }
+            else { return .None }
+        } else { 1.0 }
+    if value <= 0.0 { return .None }
+    .Some(value.to_i64())
+}
+
+pub fn flatten_reagents(reagents: Option<std.json.DocNode>) -> Vec<i64> {
+    let flat: Vec<i64> = []
+    let .Some(arr) = reagents else { return flat }
+    if !arr.is_array() { return flat }
+    let elems = arr.elems()
+    while elems.next(arr) is .Some(g) {
+        if !g.is_object() { continue }
+        let .Some(id_n) = g.get("id") else { continue }
+        let .Some(item_id) = json_int(id_n) else { continue }
+        if item_id <= 0 { continue }
+        let .Some(count) = reagent_count(g) else { continue }
+        flat.push(item_id)
+        flat.push(count)
+    }
+    flat
+}
+
+priv fn made_count(node: Option<std.json.DocNode>) -> f64 {
+    let .Some(n) = node else { return 1.0 }
+    if !json_truthy(n) { return 1.0 }
+    let .Some(v) = json_number(n) else { return 1.0 }
+    if v <= 0.0 { 1.0 } else { v }
+}
+
+priv fn spell_from_row(row: std.json.DocNode) -> Option<i64> {
+    let .Some(s) = row.get("spell") else { return .None }
+    json_int(s)
+}
+
+pub fn recipes_from_rows(rows: Option<std.json.DocNode>, prof: str) -> Vec<Recipe> {
+    let out: Vec<Recipe> = []
+    let .Some(arr) = rows else { return out }
+    if !arr.is_array() { return out }
+    let elems = arr.elems()
+    while elems.next(arr) is .Some(row) {
+        if !row.is_object() { continue }
+        let .Some(id_n) = row.get("id") else { continue }
+        let .Some(item_id) = json_int(id_n) else { continue }
+        let reagents = flatten_reagents(row.get("reagents"))
+        if item_id <= 0 || reagents.is_empty() { continue }
+        out.push(Recipe {
+            p: prof.clone(),
+            o: item_id,
+            n: made_count(row.get("count")),
+            r: reagents,
+            s: spell_from_row(row),
+        })
+    }
+    out
+}
+
+priv fn parse_spell_key(key: str) -> Option<i64> {
+    try { .Some(std.num.parse_i64(key)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+pub fn recipes_from_enchanting(recipes: Option<std.json.DocNode>, prof: str) -> Vec<Recipe> {
+    let out: Vec<Recipe> = []
+    let .Some(obj) = recipes else { return out }
+    if !obj.is_object() { return out }
+    let fields = obj.fields()
+    while fields.next(obj) is .Some(f) {
+        let row = f.value
+        if !row.is_object() { continue }
+        let makes = row.get("makes")
+        let item_id = if makes is .Some(m) && m.is_object() {
+            if m.get("id") is .Some(id_n) { json_int(id_n) } else { Option.None<i64> }
+        } else { Option.None<i64> }
+        let reagents = flatten_reagents(row.get("reagents"))
+        let .Some(oid) = item_id else { continue }
+        if oid <= 0 || reagents.is_empty() { continue }
+        let made = if makes is .Some(m) { made_count(m.get("count")) } else { 1.0 }
+        out.push(Recipe {
+            p: prof.clone(),
+            o: oid,
+            n: made,
+            r: reagents,
+            s: parse_spell_key(f.key_str()),
+        })
+    }
+    out
+}
+
+pub struct ParsedProf {
+    pub recs: Vec<Recipe>,
+    pub build: Option<str>,
+}
+
+pub fn parse_profession_html(html: str, slug: str, prof: str) -> ParsedProf {
+    let rows_text: Option<str> = .None
+    let recipes_text: Option<str> = .None
+    let build: Option<str> = .None
+    for payload in next_payloads(html) {
+        if build is .None {
+            if find_build(payload) is .Some(b) { build = .Some(b) }
+        }
+        if rows_text is .None {
+            if extract_json_text(payload, "rows") is .Some(t) { rows_text = .Some(t) }
+        }
+        if recipes_text is .None {
+            if extract_json_text(payload, "recipes") is .Some(t) { recipes_text = .Some(t) }
+        }
+    }
+    let recs = if slug == "enchanting" {
+        if recipes_text is .Some(t) {
+            match try std.json.Doc.parse(t) {
+                .Ok(doc) => recipes_from_enchanting(.Some(doc.root()), prof),
+                .Err(_) => [],
+            }
+        } else { [] }
+    } else if rows_text is .Some(t) {
+        match try std.json.Doc.parse(t) {
+            .Ok(doc) => recipes_from_rows(.Some(doc.root()), prof),
+            .Err(_) => [],
+        }
+    } else { [] }
+    ParsedProf { recs, build }
+}
+
+pub fn format_n(n: f64) -> str {
+    let i = n.to_i64()
+    if n == i.to_f64() {
+        let s = ""
+        std.text.push_i64(mut s, i)
+        s
+    } else {
+        format_one_decimal(n)
+    }
+}
+
+priv fn format_one_decimal(n: f64) -> str {
+    let scaled = n * 10.0
+    let rounded = if scaled >= 0.0 { (scaled + 0.5).to_i64() } else { (scaled - 0.5).to_i64() }
+    let whole = rounded / 10
+    let frac = if rounded < 0 { 0 - (rounded % 10) } else { rounded % 10 }
+    let s = ""
+    std.text.push_i64(mut s, whole)
+    s.push(".")
+    std.text.push_i64(mut s, frac)
+    s
+}
+
+pub fn lua_recipe(rec: Recipe) -> str {
+    let parts: Vec<str> = []
+    for x in rec.r {
+        let t = ""
+        std.text.push_i64(mut t, x)
+        parts.push(t)
+    }
+    let reagents = std.text.join(parts, ", ")
+    let n_txt = format_n(rec.n)
+    let spell_txt = if rec.s is .Some(spell) {
+        let t = ", s = "
+        std.text.push_i64(mut t, spell)
+        t
+    } else { "" }
+    "    { p = \"${rec.p}\", o = ${rec.o}, n = $n_txt, r = { $reagents }$spell_txt },"
+}
+
+pub fn lua_escape(s: str) -> str {
+    s.replace("\"", "\\\"")
+}
+
+pub fn render_lua(recipes: Vec<Recipe>, source: str, build: Option<str>) -> str {
+    let lines: Vec<str> = [
+        "-- Generated by tools/build_recipes.py from ForeverChanges profession pages. Do not edit.",
+        "-- Classic/Forever recipes that make an item (see CraftingMaterials.lua).",
+        "-- Each recipe: p profession, o output item, n how many it makes, r reagents (itemID, qty, ...).",
+        "local _, FI = ...",
+        "FI.RecipeCatalog = {",
+        "  source = \"${lua_escape(source)}\",",
+        "  build = \"${lua_escape(build ?? "")}\",",
+        "  list = {",
+    ]
+    for rec in recipes { lines.push(lua_recipe(rec)) }
+    lines.push("  },")
+    lines.push("}")
+    lines.push("")
+    std.text.join(lines, "\n")
+}
+
+pub fn sort_recipes(mut recipes: Vec<Recipe>) {
+    recipes.sort_by({ (a: Recipe, b: Recipe) -> Ordering =>
+        if a.p < b.p { .Less }
+        else if a.p > b.p { .Greater }
+        else if a.o < b.o { .Less }
+        else if a.o > b.o { .Greater }
+        else {
+            let sa = a.s ?? 0
+            let sb = b.s ?? 0
+            if sa < sb { .Less } else if sa > sb { .Greater } else { .Equal }
+        }
+    })
+}
