@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Crafting > Materials: Show untrained, skill ranks, and Profitable only.** Hide untrained catalog recipes so Best only compares Vendor, AH, Known, and Alt. Untrained rows show the skill rank to learn them and whether that is trainable now, soon, or another profession. **Profitable only** keeps mats whose craft beats vendoring or selling on the AH, same idea as Recipes.
 - **Fixed: Crafting > Materials flickering, scrambling, and hitching.** Item loads that never resolve no longer retrigger every half second; Known and Untrained copies of the same craft no longer both show; row order stays put when values tie; unchanged refreshes skip the list redraw. `/gt matdebug` (or `/goon matdebug`) prints the last refreshes, timings, and failed item loads.
 
 ## 0.70.1 - Buys and listings bar on the Chart, /goon casino anywhere

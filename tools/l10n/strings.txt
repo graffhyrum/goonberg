@@ -3065,3 +3065,18 @@ BoP
 unlisted: none listed in your latest scan, so this craft cannot beat an active sale.
 no sales: this output has no recorded sales and none listed.
 BoP: this output binds on pickup, so it is valued at the vendor price, not the AH.
+%d materials  ·  %d profitable to craft  ·  value/ea is per unit of the bag item  ·  AH and crafts after the %s AH cut  ·  untrained recipes: %s
+%s %d · ready
+%s %d (+%d)
+%s %d
+Another profession.
+No profitable crafting materials right now with these filters.
+Not relevant yet: %d more skill.
+Required skill
+Show untrained
+Trainable now.
+Trainable soon: %d more skill.
+You do not have %s.
+Your skill
+hidden
+this profession

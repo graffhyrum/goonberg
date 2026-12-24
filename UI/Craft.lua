@@ -602,3 +602,11 @@ FI:On("BAG_UPDATE_DELAYED", function()
     if K.frame and K.frame:IsVisible() and K.view == "Materials" then K:Refresh("BAG_UPDATE_DELAYED") end
   end)
 end)
+FI:On("SKILL_LINES_CHANGED", function()
+  if FI.Crafting and FI.Crafting.InvalidateProfessionSkills then
+    FI.Crafting:InvalidateProfessionSkills()
+  end
+  FI:Debounce("craftSkills", 0.3, function()
+    if K.frame and K.frame:IsVisible() and K.view == "Materials" then K:Refresh("skills") end
+  end)
+end)
