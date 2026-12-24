@@ -30,18 +30,27 @@ local function perDay(n)
   if not n then return "-" end
   if n > 0 and n < 0.05 then return "<0.1" end
   if n < 10 then return (("%.1f"):format(n):gsub("%.0$", "")) end
-  return FI.Number(n)
+  return FI.Number and FI.Number(n) or tostring(n)
 end
 
-local function setColor(fs, c) fs:SetTextColor(c[1], c[2], c[3]) end
+local function setColor(fs, c)
+  if fs and fs.SetTextColor and c then fs:SetTextColor(c[1], c[2], c[3]) end
+end
+
+local function tr(s)
+  if FI.Tr then return FI.Tr(s) end
+  return s
+end
 
 function K:BuildMaterialsDisplay()
   local d = {}
   for _, row in ipairs(self.matRows or {}) do
-    d[#d + 1] = { kind = "material", row = row }
-    if row.id == self.matExpanded then
-      for _, c in ipairs(row.candidates) do
-        d[#d + 1] = { kind = "action", cand = c, row = row }
+    if row then
+      d[#d + 1] = { kind = "material", row = row }
+      if row.id == self.matExpanded then
+        for _, c in ipairs(row.candidates or {}) do
+          if c then d[#d + 1] = { kind = "action", cand = c, row = row } end
+        end
       end
     end
   end
@@ -49,10 +58,20 @@ function K:BuildMaterialsDisplay()
 end
 
 function K:ToggleMaterial(row)
+  if not row then return end
   self.matExpanded = (self.matExpanded ~= row.id) and row.id or nil
   self.matSelected = row.id
   self:BuildMaterialsDisplay()
-  self.matList:SetCount(#self.matDisplay)
+  if self.matList then self.matList:SetCount(#self.matDisplay) end
+  if FI.Crafting and FI.Crafting.NoteMatTick then
+    FI.Crafting:NoteMatTick({
+      reason = "toggle",
+      bags = {},
+      bagCount = #(self.matRows or {}),
+      rows = #(self.matDisplay or {}),
+      display = FI.Crafting.MaterialsDisplayLines and FI.Crafting:MaterialsDisplayLines(self.matDisplay) or {},
+    })
+  end
 end
 
 local function makeMatRow(parent)
@@ -84,27 +103,30 @@ local function makeMatRow(parent)
   end
   r:SetScript("OnEnter", function(self)
     local e = self.e
-    if not e then return end
-    local id = e.kind == "material" and e.row.id or (e.cand.rec and e.cand.rec.o) or e.row.id
+    if not e or not e.row then return end
+    local cand = e.cand
+    local id = e.kind == "material" and e.row.id or (cand and cand.rec and cand.rec.o) or e.row.id
+    if not GameTooltip then return end
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
-    if id then GameTooltip:SetItemByID(id) end
+    if id and GameTooltip.SetItemByID then GameTooltip:SetItemByID(id) end
     if e.kind == "material" then K:AddMaterialTip(e.row)
-    else K:AddActionTip(e.cand, e.row) end
-    GameTooltip:AddLine(FI.Tr(e.kind == "material" and "|cff9e998fClick to rank vendor, AH and crafts.|r"
+    elseif cand then K:AddActionTip(cand, e.row) end
+    GameTooltip:AddLine(tr(e.kind == "material" and "|cff9e998fClick to rank vendor, AH and crafts.|r"
       or "|cff9e998fClick to open its chart.|r"))
     GameTooltip:Show()
   end)
   r:SetScript("OnLeave", GameTooltip_Hide)
   r:SetScript("OnClick", function(self)
     local e = self.e
-    if not e then return end
-    local id = e.kind == "material" and e.row.id or (e.cand.rec and e.cand.rec.o) or e.row.id
-    if IsModifiedClick("CHATLINK") then
-      local link = FI:ItemLink(id)
-      if link then ChatEdit_InsertLink(link) end
+    if not e or not e.row then return end
+    local cand = e.cand
+    local id = e.kind == "material" and e.row.id or (cand and cand.rec and cand.rec.o) or e.row.id
+    if IsModifiedClick and IsModifiedClick("CHATLINK") then
+      local link = id and FI.ItemLink and FI:ItemLink(id)
+      if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
     elseif e.kind == "material" then
       K:ToggleMaterial(e.row)
-    else
+    elseif id and FI.UI and FI.UI.ShowItem then
       FI.UI:ShowItem(id)
     end
   end)
@@ -112,119 +134,157 @@ local function makeMatRow(parent)
 end
 
 function K:AddMaterialTip(row)
-  local soft = C.soft
+  if not row or not GameTooltip then return end
+  local soft = C.soft or { 1, 1, 1 }
   GameTooltip:AddLine(" ")
-  GameTooltip:AddDoubleLine(FI.Tr("In bags"), FI.Tr(tostring(row.count)), soft[1], soft[2], soft[3], 1, 1, 1)
+  GameTooltip:AddDoubleLine(tr("In bags"), tr(tostring(row.count or 0)), soft[1], soft[2], soft[3], 1, 1, 1)
   if row.best then
-    GameTooltip:AddDoubleLine(FI.Tr("Best"), FI.Tr(row.best.tag .. (row.best.name and row.best.kind ~= "vendor" and row.best.kind ~= "ah" and (": " .. row.best.name) or "")),
+    GameTooltip:AddDoubleLine(tr("Best"), tr(row.best.tag .. (row.best.name and row.best.kind ~= "vendor" and row.best.kind ~= "ah" and (": " .. row.best.name) or "")),
       soft[1], soft[2], soft[3], 1, 1, 1)
-    if row.value then
-      GameTooltip:AddDoubleLine(FI.Tr("Value per unit"), FI.Tr(FI.Coins(row.value)), soft[1], soft[2], soft[3], 1, 1, 1)
+    if row.value and FI.Coins then
+      GameTooltip:AddDoubleLine(tr("Value per unit"), tr(FI.Coins(row.value)), soft[1], soft[2], soft[3], 1, 1, 1)
     end
   end
-  GameTooltip:AddLine(FI.Tr("|cff9e998fValue/ea is what one of this material is worth under that action, after the AH cut on anything you sell.|r"), 1, 1, 1, true)
+  GameTooltip:AddLine(tr("|cff9e998fValue/ea is what one of this material is worth under that action, after the AH cut on anything you sell.|r"), 1, 1, 1, true)
 end
 
 function K:AddActionTip(cand, row)
-  local soft = C.soft
+  if not cand or not row or not GameTooltip then return end
+  local soft = C.soft or { 1, 1, 1 }
+  local gold = C.gold or { 1, 1, 1 }
   GameTooltip:AddLine(" ")
-  GameTooltip:AddDoubleLine(FI.Tr("Action"), FI.Tr(cand.tag), soft[1], soft[2], soft[3], 1, 1, 1)
-  if cand.complete and cand.value then
-    GameTooltip:AddDoubleLine(FI.Tr("Value per " .. (row.name or "unit")), FI.Tr(FI.Coins(cand.value)),
+  GameTooltip:AddDoubleLine(tr("Action"), tr(cand.tag or ""), soft[1], soft[2], soft[3], 1, 1, 1)
+  if cand.complete and cand.value and FI.Coins then
+    GameTooltip:AddDoubleLine(tr("Value per " .. (row.name or "unit")), tr(FI.Coins(cand.value)),
       soft[1], soft[2], soft[3], 1, 1, 1)
   else
-    GameTooltip:AddLine(FI.Tr("Needs prices for the crafted item or the other reagents."), C.gold[1], C.gold[2], C.gold[3], true)
+    GameTooltip:AddLine(tr("Needs prices for the crafted item or the other reagents."), gold[1], gold[2], gold[3], true)
   end
   local d = cand.detail
   if d then
-    if d.net then GameTooltip:AddDoubleLine(FI.Tr("Craft sells for (after cut)"), FI.Tr(FI.Coins(d.net)), soft[1], soft[2], soft[3], 1, 1, 1) end
-    GameTooltip:AddDoubleLine(FI.Tr("Other reagents"), FI.Tr(d.missing > 0 and (FI.Coins(d.otherCost) .. " + ?") or FI.Coins(d.otherCost)),
+    if d.net and FI.Coins then GameTooltip:AddDoubleLine(tr("Craft sells for (after cut)"), tr(FI.Coins(d.net)), soft[1], soft[2], soft[3], 1, 1, 1) end
+    local other = d.otherCost or 0
+    local missing = d.missing or 0
+    local otherText = FI.Coins and FI.Coins(other) or tostring(other)
+    GameTooltip:AddDoubleLine(tr("Other reagents"), tr(missing > 0 and (otherText .. " + ?") or otherText),
       soft[1], soft[2], soft[3], 1, 1, 1)
-    GameTooltip:AddDoubleLine(FI.Tr("This material used"), FI.Tr(tostring(d.used)), soft[1], soft[2], soft[3], 1, 1, 1)
+    GameTooltip:AddDoubleLine(tr("This material used"), tr(tostring(d.used or 0)), soft[1], soft[2], soft[3], 1, 1, 1)
     if d.reagents then
       for _, g in ipairs(d.reagents) do
-        local price = g.price and FI.Coins(g.price * g.qty) or "?"
-        GameTooltip:AddDoubleLine(FI.Tr(("%s x%d"):format(FI:ItemName(g.id), g.qty)), FI.Tr(price),
-          soft[1], soft[2], soft[3], 1, 1, 1)
+        if g and g.id then
+          local price = g.price and FI.Coins and FI.Coins(g.price * (g.qty or 1)) or "?"
+          local gname = FI.ItemName and FI:ItemName(g.id) or ("Item " .. g.id)
+          GameTooltip:AddDoubleLine(tr(("%s x%d"):format(gname, g.qty or 0)), tr(price),
+            soft[1], soft[2], soft[3], 1, 1, 1)
+        end
       end
     end
   end
   if cand.soldPerDay then
-    GameTooltip:AddDoubleLine(FI.Tr("Volume / day"), FI.Tr(perDay(cand.soldPerDay)), soft[1], soft[2], soft[3], 1, 1, 1)
+    GameTooltip:AddDoubleLine(tr("Volume / day"), tr(perDay(cand.soldPerDay)), soft[1], soft[2], soft[3], 1, 1, 1)
   end
   if cand.unlisted then
-    GameTooltip:AddLine(FI.Tr("unlisted: none listed in your latest scan, so this craft cannot beat an active sale."), C.gold[1], C.gold[2], C.gold[3], true)
+    GameTooltip:AddLine(tr("unlisted: none listed in your latest scan, so this craft cannot beat an active sale."), gold[1], gold[2], gold[3], true)
   elseif cand.noSales then
-    GameTooltip:AddLine(FI.Tr("no sales: this output has no recorded sales and none listed."), C.gold[1], C.gold[2], C.gold[3], true)
+    GameTooltip:AddLine(tr("no sales: this output has no recorded sales and none listed."), gold[1], gold[2], gold[3], true)
   end
   if cand.bop then
-    GameTooltip:AddLine(FI.Tr("BoP: this output binds on pickup, so it is valued at the vendor price, not the AH."), C.gold[1], C.gold[2], C.gold[3], true)
+    GameTooltip:AddLine(tr("BoP: this output binds on pickup, so it is valued at the vendor price, not the AH."), gold[1], gold[2], gold[3], true)
   end
   if cand.kind == "untrained" then
-    GameTooltip:AddLine(FI.Tr(("Untrained: learn %s to craft this."):format(cand.prof or "the profession")), C.gold[1], C.gold[2], C.gold[3], true)
+    GameTooltip:AddLine(tr(("Untrained: learn %s to craft this."):format(cand.prof or "the profession")), gold[1], gold[2], gold[3], true)
   elseif cand.kind == "alt" and cand.who then
-    GameTooltip:AddLine(FI.Tr(("%s knows this recipe."):format(cand.who)), C.gold[1], C.gold[2], C.gold[3], true)
+    GameTooltip:AddLine(tr(("%s knows this recipe."):format(cand.who)), gold[1], gold[2], gold[3], true)
   end
+end
+
+local function qualityColor(itemID)
+  if itemID and FI.ItemQualityColor then return FI:ItemQualityColor(itemID) end
+  local c = C.text or { 1, 1, 1 }
+  return c[1], c[2], c[3]
+end
+
+local function itemIcon(itemID)
+  if itemID and FI.ItemIcon then return FI:ItemIcon(itemID) end
+  return 134400
 end
 
 local function updateMaterial(r, row)
+  if not r or not row then return end
   r.on = row.id == K.matSelected
-  r.bg:SetAlpha(r.on and 1 or 0)
-  r.sub:SetAlpha(0)
-  r.toggle:Show()
-  r.toggle:SetTexture(row.id == K.matExpanded and MINUS or PLUS)
-  r.icon:ClearAllPoints()
-  r.icon:SetPoint("LEFT", 30, 0)
-  r.icon:SetSize(20, 20)
-  r.icon:SetTexture(FI:ItemIcon(row.id))
-  r.name:SetText(FI.Tr(row.name))
-  r.name:SetTextColor(FI:ItemQualityColor(row.id))
-  r.cells.count:SetText(FI.Tr(tostring(row.count)))
-  setColor(r.cells.count, C.text)
-  r.cells.tag:SetText(FI.Tr(row.tag or "-"))
-  setColor(r.cells.tag, C.text)
-  if row.value then r.cells.value:SetMoney(row.value); setColor(r.cells.value, C.text) else r.cells.value:SetText("-"); setColor(r.cells.value, C.muted) end
-  if row.total then r.cells.total:SetMoney(row.total); setColor(r.cells.total, C.text) else r.cells.total:SetText("-"); setColor(r.cells.total, C.muted) end
-  r.cells.sold:SetText(FI.Tr(perDay(row.soldPerDay)))
-  setColor(r.cells.sold, C.text)
+  if r.bg then r.bg:SetAlpha(r.on and 1 or 0) end
+  if r.sub then r.sub:SetAlpha(0) end
+  if r.toggle then
+    r.toggle:Show()
+    r.toggle:SetTexture(row.id == K.matExpanded and MINUS or PLUS)
+  end
+  if r.icon then
+    r.icon:ClearAllPoints()
+    r.icon:SetPoint("LEFT", 30, 0)
+    r.icon:SetSize(20, 20)
+    r.icon:SetTexture(itemIcon(row.id))
+  end
+  if r.name then
+    r.name:SetText(tr(row.name or ""))
+    r.name:SetTextColor(qualityColor(row.id))
+  end
+  local cells = r.cells or {}
+  if cells.count then cells.count:SetText(tr(tostring(row.count or 0))); setColor(cells.count, C.text) end
+  if cells.tag then cells.tag:SetText(tr(row.tag or "-")); setColor(cells.tag, C.text) end
+  if cells.value then
+    if row.value and cells.value.SetMoney then cells.value:SetMoney(row.value); setColor(cells.value, C.text)
+    else cells.value:SetText("-"); setColor(cells.value, C.muted) end
+  end
+  if cells.total then
+    if row.total and cells.total.SetMoney then cells.total:SetMoney(row.total); setColor(cells.total, C.text)
+    else cells.total:SetText("-"); setColor(cells.total, C.muted) end
+  end
+  if cells.sold then cells.sold:SetText(tr(perDay(row.soldPerDay))); setColor(cells.sold, C.text) end
 end
 
 local function updateAction(r, cand, row)
+  if not r or not cand or not row then return end
   r.on = false
-  r.bg:SetAlpha(0)
-  r.sub:SetAlpha(1)
-  r.toggle:Hide()
-  r.icon:ClearAllPoints()
-  r.icon:SetPoint("LEFT", 50, 0)
-  r.icon:SetSize(16, 16)
+  if r.bg then r.bg:SetAlpha(0) end
+  if r.sub then r.sub:SetAlpha(1) end
+  if r.toggle then r.toggle:Hide() end
   local iconID = cand.rec and cand.rec.o or row.id
-  r.icon:SetTexture(FI:ItemIcon(iconID))
-  local label = cand.name or cand.tag
+  if r.icon then
+    r.icon:ClearAllPoints()
+    r.icon:SetPoint("LEFT", 50, 0)
+    r.icon:SetSize(16, 16)
+    r.icon:SetTexture(itemIcon(iconID))
+  end
+  local label = cand.name or cand.tag or ""
   if cand.kind == "vendor" then label = "Vendor"
   elseif cand.kind == "ah" then label = "AH Direct" end
   local flag = cand.unlisted and "unlisted" or cand.noSales and "no sales" or cand.bop and "BoP"
-  r.name:SetText(FI.Tr(label .. "  |cff9e998f" .. cand.tag .. (flag and (" · " .. flag) or "") .. "|r"))
-  r.name:SetTextColor(FI:ItemQualityColor(iconID))
-  r.cells.count:SetText("")
-  r.cells.tag:SetText(FI.Tr(cand.tag))
-  setColor(r.cells.tag, C.soft)
-  if cand.complete and cand.value then
-    r.cells.value:SetMoney(cand.value); setColor(r.cells.value, C.text)
-    r.cells.total:SetMoney(cand.value * row.count); setColor(r.cells.total, C.text)
-  else
-    r.cells.value:SetText(FI.Tr("needs prices")); setColor(r.cells.value, C.muted)
-    r.cells.total:SetText("-"); setColor(r.cells.total, C.muted)
+  if r.name then
+    r.name:SetText(tr(label .. "  |cff9e998f" .. (cand.tag or "") .. (flag and (" · " .. flag) or "") .. "|r"))
+    r.name:SetTextColor(qualityColor(iconID))
   end
-  r.cells.sold:SetText(FI.Tr(perDay(cand.soldPerDay)))
-  setColor(r.cells.sold, C.soft)
+  local cells = r.cells or {}
+  if cells.count then cells.count:SetText("") end
+  if cells.tag then cells.tag:SetText(tr(cand.tag or "")); setColor(cells.tag, C.soft) end
+  if cand.complete and cand.value then
+    if cells.value and cells.value.SetMoney then cells.value:SetMoney(cand.value); setColor(cells.value, C.text) end
+    if cells.total and cells.total.SetMoney then cells.total:SetMoney(cand.value * (row.count or 0)); setColor(cells.total, C.text) end
+  else
+    if cells.value then cells.value:SetText(tr("needs prices")); setColor(cells.value, C.muted) end
+    if cells.total then cells.total:SetText("-"); setColor(cells.total, C.muted) end
+  end
+  if cells.sold then cells.sold:SetText(tr(perDay(cand.soldPerDay))); setColor(cells.sold, C.soft) end
 end
 
 local function updateMatRow(r, i)
-  local e = K.matDisplay[i]
+  local e = K.matDisplay and K.matDisplay[i]
   r.e = e
-  if not e then return end
+  if not e or not e.row then
+    if r.Hide then r:Hide() end
+    return
+  end
   if e.kind == "material" then updateMaterial(r, e.row)
-  else updateAction(r, e.cand, e.row) end
+  elseif e.cand then updateAction(r, e.cand, e.row) end
 end
 
 function K:BuildMaterials(tab)
@@ -239,7 +299,7 @@ function K:BuildMaterials(tab)
   self.matFilterBar:SetSize(420, 26)
   self.untrainedChoice = W.Choice(self.matFilterBar, { "My professions", "All professions" }, "seg", function(v)
     K.untrained = (v == "All professions") and "all" or "mine"
-    K:Refresh()
+    K:Refresh("scope")
   end, 26)
   self.untrainedChoice:SetPoint("LEFT")
   self.untrainedChoice:Select(self.untrained == "all" and "All professions" or "My professions")
@@ -252,8 +312,11 @@ function K:BuildMaterials(tab)
   local search = W.EditBox(f, 150, "Search")
   search:SetPoint("TOPRIGHT", -16, 30)
   search:HookScript("OnTextChanged", function(self)
-    K.matSearch = self:GetText():lower()
-    FI:Debounce("craftmatsearch", 0.2, function() K:Refresh() end)
+    local text = (self.GetText and self:GetText() or ""):lower()
+    if text == (K.matSearch or "") then return end
+    K.matSearch = text
+    if FI.Debounce then FI:Debounce("craftmatsearch", 0.2, function() K:Refresh("search") end)
+    else K:Refresh("search") end
   end)
   search:SetScript("OnEnterPressed", search.ClearFocus)
   self.matSearchBox = search
@@ -268,7 +331,7 @@ function K:BuildMaterials(tab)
   for _, col in ipairs(COLS) do
     cols[#cols + 1] = { key = col.key, label = col.label, r = col.r, dir = (col.key == "tag" or col.key == "name") and 1 or -1 }
   end
-  self.matHeaders = W.SortHeaders(head, cols, self.matSort, function() K:Refresh() end)
+  self.matHeaders = W.SortHeaders(head, cols, self.matSort, function() K:Refresh("sort") end)
 
   local holder = CreateFrame("Frame", nil, tbl)
   holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT")
@@ -290,17 +353,24 @@ function K:BuildMaterials(tab)
   return f
 end
 
-function K:RefreshMaterials()
-  if not self.matFrame then return end
-  self.untrainedChoice:Select(self.untrained == "all" and "All professions" or "My professions")
-  local all = FI.Crafting:MaterialRows({ untrained = self.untrained })
+function K:RefreshMaterials(reason)
+  if not self.matFrame or not FI.Crafting then return end
+  local t0 = debugprofilestop and debugprofilestop() or 0
+  if self.untrainedChoice and self.untrainedChoice.Select then
+    -- Select only paints the current choice; it does not fire the pick callback.
+    self.untrainedChoice:Select(self.untrained == "all" and "All professions" or "My professions")
+  end
+  local all = FI.Crafting:MaterialRows({ untrained = self.untrained }) or {}
   local rows = {}
+  local names = {}
+  local search = self.matSearch or ""
   for _, r in ipairs(all) do
-    if self.matSearch == "" or (r.name and r.name:lower():find(self.matSearch, 1, true)) then
+    if r and r.id then names[r.id] = r.name end
+    if r and (search == "" or (r.name and r.name:lower():find(search, 1, true))) then
       rows[#rows + 1] = r
     end
   end
-  local st = self.matSort
+  local st = self.matSort or { sort = "total", dir = -1 }
   local get = ({
     count = function(r) return r.count end,
     value = function(r) return r.value end,
@@ -309,24 +379,48 @@ function K:RefreshMaterials()
     tag = function(r) return r.tag end,
     name = function(r) return r.name end,
   })[st.sort]
-  W.SortRows(rows, st.sort, st.dir, get)
+  if FI.Crafting.SortMaterialRows then FI.Crafting:SortMaterialRows(rows, st.sort, st.dir, get)
+  elseif W.SortRows then W.SortRows(rows, st.sort, st.dir, get) end
   self.matRows = rows
-  MONEY.value:Fit(rows, "value")
-  MONEY.total:Fit(rows, "total")
-  local fkey = st.sort .. st.dir .. self.matSearch .. self.untrained
-  if fkey ~= self.lastMatFilter then self.matList.offset = 0; self.lastMatFilter = fkey end
+  if MONEY.value and MONEY.value.Fit then MONEY.value:Fit(rows, "value") end
+  if MONEY.total and MONEY.total.Fit then MONEY.total:Fit(rows, "total") end
+  local fkey = tostring(st.sort) .. tostring(st.dir) .. search .. tostring(self.untrained)
+  if self.matList and fkey ~= self.lastMatFilter then self.matList.offset = 0; self.lastMatFilter = fkey end
   self:BuildMaterialsDisplay()
-  self.matList:SetCount(#self.matDisplay)
+  local key = FI.Crafting.MaterialsDisplayKey and FI.Crafting:MaterialsDisplayKey(self.matDisplay, self.matExpanded, st.sort .. tostring(st.dir), search, self.untrained)
+  local skipped = key and key == self.lastMatDisplayKey
+  if not skipped and self.matList then self.matList:SetCount(#(self.matDisplay or {})) end
+  self.lastMatDisplayKey = key
 
-  if #all == 0 then
-    self.matEmpty:SetText(FI.Tr("No crafting materials in your bags.\nTrade goods and reagents show up here, with the best of vendor, AH, and crafts."))
-    self.matEmpty:Show()
-  elseif #rows == 0 then
-    self.matEmpty:SetText(FI.Tr("No materials match."))
-    self.matEmpty:Show()
-  else
-    self.matEmpty:Hide()
+  if self.matEmpty then
+    if #all == 0 then
+      self.matEmpty:SetText(tr("No crafting materials in your bags.\nTrade goods and reagents show up here, with the best of vendor, AH, and crafts."))
+      self.matEmpty:Show()
+    elseif #rows == 0 then
+      self.matEmpty:SetText(tr("No materials match."))
+      self.matEmpty:Show()
+    else
+      self.matEmpty:Hide()
+    end
   end
-  local scope = self.untrained == "all" and "all professions" or "your professions"
-  self.matFooter:SetText(FI.Tr(("%d materials  ·  value/ea is per unit of the bag item  ·  AH and crafts after the %s AH cut  ·  untrained recipes: %s"):format(#all, FI:CutText(), scope)))
+  if self.matFooter then
+    local scope = self.untrained == "all" and "all professions" or "your professions"
+    local cut = FI.CutText and FI:CutText() or ""
+    self.matFooter:SetText(tr(("%d materials  ·  value/ea is per unit of the bag item  ·  AH and crafts after the %s AH cut  ·  untrained recipes: %s"):format(#all, cut, scope)))
+  end
+  if FI.Crafting.NoteMatTick then
+    local bags = {}
+    for _, r in ipairs(all) do if r and r.id then bags[r.id] = r.count end end
+    FI.Crafting:NoteMatTick({
+      reason = reason or self.matRefreshReason or "refresh",
+      bags = bags,
+      bagCount = #all,
+      names = names,
+      rows = #rows,
+      skipped = skipped,
+      ms = debugprofilestop and (debugprofilestop() - t0) or 0,
+      display = FI.Crafting.MaterialsDisplayLines and FI.Crafting:MaterialsDisplayLines(self.matDisplay) or {},
+    })
+  end
+  self.matRefreshReason = nil
 end

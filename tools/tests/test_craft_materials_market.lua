@@ -186,6 +186,9 @@ assert(row.best.kind == "ah" or row.best.kind == "vendor",
 
 -- Cold cache: GetItemInfo nil, GetItemInfoInstant knows the item. Request a load;
 -- after the cache fills, valid crafts appear. Truly missing items stay skipped.
+-- Reload so earlier successful GetItemInfo reads cannot sticky-cache these outputs.
+assert(loadfile("CraftingMaterials.lua"))("GT", fi)
+K = fi.Crafting
 local cacheReady = false
 local loads = {}
 local prevInfo, prevName = fi.GetItemInfo, fi.ItemName
@@ -245,6 +248,8 @@ assert(sawCord, "Cloudy Stormsewn Cord missing after GetItemInfo resolved")
 local warmBest, warmVest = row.best.kind, sawVest
 
 -- (a) GetItemInfo nil, SavedVariables already has the name: still request the load
+assert(loadfile("CraftingMaterials.lua"))("GT", fi)
+K = fi.Crafting
 loads = {}
 cacheReady = false
 fi.GetItemInfo = function(id)
@@ -267,6 +272,8 @@ end
 assert(vestAfter and row.best.kind == warmBest, "saved-name cold cache did not match warm cache")
 
 -- (b) GetItemInfo returns "Item <id>" while SavedVariables has the real name
+assert(loadfile("CraftingMaterials.lua"))("GT", fi)
+K = fi.Crafting
 loads = {}
 cacheReady = false
 fi.GetItemInfo = function(id)
