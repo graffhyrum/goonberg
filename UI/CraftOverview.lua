@@ -137,13 +137,6 @@ function K:BuildOverview(tab)
   }
   cards[1]:SetPoint("TOPLEFT", 16, 0)
   for i = 2, 5 do cards[i]:SetPoint("TOPLEFT", cards[i - 1], "TOPRIGHT", 12, 0) end
-  f:SetScript("OnSizeChanged", function(self, w)
-    local each = (w - 32 - 48) / 5
-    for i = 1, 5 do cards[i]:SetWidth(each) end
-    local half = (w - 32 - 12) / 2
-    self.chartBox:SetWidth(half)
-    self.up:SetWidth(half)
-  end)
   f.cards = cards
 
   -- margin chart (14 days)
@@ -267,6 +260,18 @@ function K:BuildOverview(tab)
     box:SetScript("OnSizeChanged", function(self) if self.list then fillMovers(self, self.list) end end)
   end
   f.up, f.down = up, down
+  -- after the chart and the mover panels exist: a shown window can flush layout
+  -- (SortHeaders asks a header for its height) while this is still being built
+  local function layout(self, w)
+    local each = (w - 32 - 48) / 5
+    for i = 1, 5 do cards[i]:SetWidth(each) end
+    local half = (w - 32 - 12) / 2
+    self.chartBox:SetWidth(half)
+    self.up:SetWidth(half)
+  end
+  f:SetScript("OnSizeChanged", layout)
+  local w = f:GetWidth()
+  if w and w > 0 then layout(f, w) end
   return f
 end
 
