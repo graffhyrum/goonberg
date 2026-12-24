@@ -11,9 +11,11 @@ local fi, env = dofile("tools/tests/addon.lua")
 local src = io.open("Core.lua"):read("a")
 local pm = src:match("(function FI%.ParseMoney.-\nend)\r?\n")
 local il = src:match("(function FI:ItemIDFromLink.-\nend)\r?\n")
+local rh = src:match("(local function roundHalfAway.-\nend)\r?\n")
+local rm = src:match("(function FI%.RoundMoney.-\nend)\r?\n")
 local mo = src:match("(function FI%.Money.-\nend)\r?\n")
-assert(pm and il and mo, "Core functions not found")
-assert(load("local FI = ...; " .. pm .. "\n" .. il .. "\n" .. mo, "core", "t", setmetatable({}, { __index = _G })))(fi)
+assert(pm and il and rh and rm and mo, "Core functions not found")
+assert(load("local FI = ...; " .. rh .. "\n" .. rm .. "\n" .. pm .. "\n" .. il .. "\n" .. mo, "core", "t", setmetatable({}, { __index = _G })))(fi)
 
 local printed = {}
 function fi:Print(msg, ...)

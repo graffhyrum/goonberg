@@ -53,16 +53,24 @@ function w.Number(n)
 end
 CreateFont = function() return setmetatable({}, { __index = function() return noop end }) end
 CreateFrame = function() return setmetatable({}, { __index = function() return noop end }) end
+do
+  local core = { On = function() end }
+  SlashCmdList = SlashCmdList or {}
+  assert(loadfile("Core.lua"))("GoonbergTerminal", core)
+  w.RoundMoney = core.RoundMoney
+end
 assert(loadfile("UI/Widgets.lua"))("GoonbergTerminal", w)
 local W = w.Widgets
 W.Text = fontString -- (the font setup isn't what's tested)
 local row = {}
 local cell = W.MoneyCell(row, -10, W.MoneyColumn())
 translated = 0
+-- 12g 50s 50c rounds the omitted copper up to 12g 51s
 cell:SetMoney(125050)
-assert(cell.text == "12" .. G .. " 50" .. S, cell.text)
+assert(cell.text == "12" .. G .. " 51" .. S, cell.text)
+-- 1,234g 56s 78c is over 1,000g, so silver and copper round to 1,235g
 cell:SetMoney(-12345678, true)
-assert(cell.text == "-1,234" .. G, cell.text)
+assert(cell.text == "-1,235" .. G, cell.text)
 cell:SetMoney(250, true)
 assert(cell.text == "+2" .. S .. " 50" .. Cu, cell.text)
 cell:SetMoney(nil)

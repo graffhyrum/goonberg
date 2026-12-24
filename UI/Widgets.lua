@@ -1261,7 +1261,9 @@ function W.MoneyCell(r, right, column, size)
   -- sign: true puts a + on gains (a loss always gets its -)
   function fs:SetMoney(copper, sign)
     if not copper then return self:SetText("-") end
-    copper = math.floor(copper + 0.5)
+    -- Compact cells drop copper once the column reaches 1g, and drop silver from
+    -- 1,000g. Round the omitted units so 1s 50c is 2s, not 1s.
+    copper = FI.RoundMoney(copper, not self.column.copper)
     local pre = copper < 0 and "-" or (sign and "+" or "")
     copper = math.abs(copper)
     local gv, sv, cv = math.floor(copper / 10000), math.floor((copper % 10000) / 100), copper % 100
