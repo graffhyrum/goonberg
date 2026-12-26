@@ -89,6 +89,16 @@ function K:Scan()
   return true
 end
 
+-- Open a recipe this character has trained in the game's profession window, with
+-- that recipe selected. Shared by the Recipes and Materials views; untrained or
+-- another character's recipes have no recipeID here and must not go through it.
+function K:OpenRecipe(recipeID)
+  local id = tonumber(recipeID)
+  if not id or not TS or not TS.OpenRecipe then return false end
+  TS.OpenRecipe(id)
+  return true
+end
+
 local pending = false
 local function tryScan()
   if pending and K:Scan() then pending = false end
