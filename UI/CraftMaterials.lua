@@ -6,7 +6,7 @@ local K = FI.CraftTab
 local W = FI.Widgets
 local C = FI.colors
 
-local ROWS, ROW_H = 30, 30
+local ROWS, ROW_H = 30, 36
 local TOP = 90
 local COLS = {
   { key = "count", label = "Bags", r = -500 },
@@ -21,6 +21,28 @@ local MONEY = { value = W.MoneyColumn(), total = W.MoneyColumn() }
 
 local PLUS = "Interface\\Buttons\\UI-PlusButton-Up"
 local MINUS = "Interface\\Buttons\\UI-MinusButton-Up"
+local SRC_CHARS = 74 -- fallback width budget when GetStringWidth is unavailable
+
+-- Keep the sub-row source line inside the name column; full detail lives in the tooltip.
+local function clipActionText(fs, text, maxChars)
+  if not text or text == "" then return "" end
+  if type(fs.GetStringWidth) == "function" and type(fs.GetWidth) == "function" then
+    local width = fs:GetWidth() or 0
+    if width > 0 then
+      fs:SetText(text)
+      if fs:GetStringWidth() <= width then return text end
+      for n = #text - 1, 1, -1 do
+        local cut = text:sub(1, n) .. "…"
+        fs:SetText(cut)
+        if fs:GetStringWidth() <= width then return cut end
+      end
+      return "…"
+    end
+  end
+  local limit = maxChars or SRC_CHARS
+  if #text > limit then return text:sub(1, limit - 1) .. "…" end
+  return text
+end
 
 K.matSort = K.matSort or { sort = "total", dir = -1 }
 K.matSearch = K.matSearch or ""
@@ -104,6 +126,9 @@ local function makeMatRow(parent)
   r.name = W.Text(r, 12, C.text)
   r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
   r.name:SetPoint("RIGHT", r, "RIGHT", NAME_RIGHT, 0)
+  r.src = W.Text(r, 11, C.soft or C.muted)
+  r.src:SetPoint("LEFT", r.icon, "RIGHT", 8, -9)
+  r.src:SetPoint("RIGHT", r, "RIGHT", NAME_RIGHT, 0)
   r.cells = {}
   for _, col in ipairs(COLS) do
     if MONEY[col.key] then
@@ -217,6 +242,16 @@ function K:AddActionTip(cand, row)
     GameTooltip:AddLine(tr("BoP: this output binds on pickup, so it is valued at the vendor price, not the AH."), gold[1], gold[2], gold[3], true)
   end
   if cand.kind == "untrained" then
+    local CRAFTING = FI.Crafting
+    if CRAFTING and CRAFTING.RecipeSourceDetail then
+      local detail = CRAFTING:RecipeSourceDetail(cand.source)
+      if detail and #detail > 0 then
+        GameTooltip:AddLine(tr("Recipe source"), gold[1], gold[2], gold[3], true)
+        for _, line in ipairs(detail) do
+          GameTooltip:AddLine(tr(line), soft[1], soft[2], soft[3])
+        end
+      end
+    end
     local req = cand.reqSkill
     local mine = cand.mySkill
     if req then
@@ -273,7 +308,11 @@ local function updateMaterial(r, row)
     r.icon:SetSize(20, 20)
     r.icon:SetTexture(itemIcon(row.id))
   end
+  if r.src then r.src:Hide() end
   if r.name then
+    r.name:ClearAllPoints()
+    r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
+    r.name:SetPoint("RIGHT", r, "RIGHT", NAME_RIGHT, 0)
     r.name:SetText(tr(row.name or ""))
     r.name:SetTextColor(qualityColor(row.id))
   end
@@ -311,8 +350,31 @@ local function updateAction(r, cand, row)
   local tag = cand.tag or ""
   if cand.kind == "untrained" and cand.skillLabel then tag = cand.skillLabel end
   if r.name then
-    r.name:SetText(tr(label .. "  |cff9e998f" .. tag .. (flag and (" · " .. flag) or "") .. "|r"))
+    r.name:ClearAllPoints()
+    r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 8)
+    r.name:SetPoint("RIGHT", r, "RIGHT", NAME_RIGHT, 0)
+    r.name:SetText(clipActionText(r.name, tr(label .. (flag and ("  |cff9e998f· " .. flag .. "|r") or ""))))
     r.name:SetTextColor(qualityColor(iconID))
+  end
+  if r.src then
+    if cand.kind == "untrained" then
+      local CRAFTING = FI.Crafting
+      local source = cand.sourceSummary
+        or (CRAFTING and CRAFTING.RecipeSourceSummary and CRAFTING:RecipeSourceSummary(cand.source))
+        or "Unknown source"
+      local status
+      if cand.trainTier == "trainable" then status = "ready now"
+      elseif cand.trainTier == "soon" or cand.trainTier == "far" then
+        status = ("+%d skill"):format(math.max(0, (cand.reqSkill or 0) - (cand.mySkill or 0)))
+      elseif cand.trainTier == "other" then status = "another profession"
+      end
+      local text = source .. (status and (" · " .. status) or "")
+      r.src:SetText(clipActionText(r.src, tr(text)))
+      r.src:SetTextColor(TRAIN_COLOR[cand.trainTier or ""] == "muted" and (C.muted or C.soft) or (C.soft or C.text))
+      r.src:Show()
+    else
+      r.src:Hide()
+    end
   end
   local cells = r.cells or {}
   if cells.count then cells.count:SetText("") end

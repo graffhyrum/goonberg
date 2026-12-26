@@ -189,6 +189,239 @@ function K:UntrainedSkillText(prof, reqSkill, mySkill, tier)
   return ("%s %d"):format(prof, reqSkill)
 end
 
+-- Acquisition source encoding (see tools/build_recipes.py): ~-joined segments
+-- t<N> trainer, v<N>: side|npc|zone|flags|price, c: amount|currency,
+-- q<N>: name|side|zone|level, d<N>: npc|zone|chance, o<N>: name|item,
+-- p<N>: zone|seen, w: min|max. "?" (or nil) means not recorded.
+local SOURCE_ORDER = { t = 1, v = 2, c = 3, q = 4, d = 5, o = 6, p = 7, w = 8 }
+local SIDE_NAME = { a = "Alliance", h = "Horde" }
+
+local function splitPlain(s, sep)
+  local out = {}
+  if type(s) ~= "string" or s == "" then return out end
+  local start = 1
+  while true do
+    local i = s:find(sep, start, true)
+    if not i then out[#out + 1] = s:sub(start); break end
+    out[#out + 1] = s:sub(start, i - 1)
+    start = i + #sep
+  end
+  return out
+end
+
+function K:ParseRecipeSource(u)
+  if type(u) ~= "string" or u == "" or u == "?" then return {} end
+  local segs = {}
+  for _, part in ipairs(splitPlain(u, "~")) do
+    local kind, digits, body = part:match("^([a-z])(%d*):(.*)$")
+    if kind and SOURCE_ORDER[kind] then
+      local seg = { kind = kind, count = tonumber(digits) or 0, entries = {} }
+      for _, item in ipairs(splitPlain(body, ";")) do
+        seg.entries[#seg.entries + 1] = splitPlain(item, "|")
+      end
+      segs[#segs + 1] = seg
+    else
+      local n = part:match("^t(%d*)$")
+      if n then segs[#segs + 1] = { kind = "t", count = tonumber(n) or 0, entries = {} } end
+    end
+  end
+  table.sort(segs, function(a, b)
+    return (SOURCE_ORDER[a.kind] or 9) < (SOURCE_ORDER[b.kind] or 9)
+  end)
+  return segs
+end
+
+function K:PlayerFaction()
+  if type(UnitFactionGroup) ~= "function" then return nil end
+  local ok, faction = pcall(UnitFactionGroup, "player")
+  if not ok or type(faction) ~= "string" then return nil end
+  local low = faction:lower()
+  if low:find("alliance", 1, true) then return "a" end
+  if low:find("horde", 1, true) then return "h" end
+  return nil
+end
+
+local function vendorFromFields(f)
+  return {
+    side = f[1] or "",
+    npc = f[2] or "",
+    zone = f[3] or "",
+    limited = (f[4] or ""):find("L", 1, true) ~= nil,
+    price = tonumber(f[5]),
+  }
+end
+
+local function relevantBySide(entries, faction, sideOf)
+  local same, shared, other = {}, {}, {}
+  for _, e in ipairs(entries) do
+    local side = sideOf(e)
+    if side == "b" or side == "" then shared[#shared + 1] = e
+    elseif faction and side == faction then same[#same + 1] = e
+    else other[#other + 1] = e end
+  end
+  local out, excluded = {}, 0
+  if faction then
+    for _, e in ipairs(same) do out[#out + 1] = e end
+    for _, e in ipairs(shared) do out[#out + 1] = e end
+    if #out == 0 then
+      -- Nothing for this faction: fall back to whatever entries exist.
+      for _, e in ipairs(other) do out[#out + 1] = e end
+    else
+      excluded = #other
+    end
+  else
+    -- Neutral or unknown faction: shared entries first, then all others.
+    for _, e in ipairs(shared) do out[#out + 1] = e end
+    for _, e in ipairs(same) do out[#out + 1] = e end
+    for _, e in ipairs(other) do out[#out + 1] = e end
+  end
+  return out, excluded
+end
+
+local function relevantVendors(entries, faction)
+  local rel, excluded = relevantBySide(entries, faction, function(f) return f[1] or "" end)
+  local out = {}
+  for _, f in ipairs(rel) do out[#out + 1] = vendorFromFields(f) end
+  return out, excluded
+end
+
+local function relevantQuests(entries, faction)
+  return relevantBySide(entries, faction, function(q) return q[2] or "" end)
+end
+
+local function copperText(n)
+  n = tonumber(n)
+  if not n or n <= 0 then return nil end
+  local g = math.floor(n / 10000)
+  local s = math.floor((n % 10000) / 100)
+  local c = n % 100
+  if g > 0 then return ("%dg%ds"):format(g, s) end
+  if s > 0 then return ("%ds"):format(s) end
+  return ("%dc"):format(c)
+end
+
+local function costText(entry)
+  local amount, currency = entry[1] or "", entry[2] or ""
+  if currency == "copper" then return copperText(amount) or (amount .. "c") end
+  if currency == "" then return amount end
+  return (amount ~= "" and (amount .. " ") or "") .. currency
+end
+
+local function vendorName(v, withSide)
+  local name = v.npc ~= "" and v.npc or (v.zone ~= "" and v.zone or "Vendor")
+  local zone = v.zone ~= "" and v.zone ~= name and (" (" .. v.zone .. ")") or ""
+  local side = withSide and SIDE_NAME[v.side] and (" [" .. SIDE_NAME[v.side]:sub(1, 1) .. "]") or ""
+  return name .. zone .. side
+end
+
+local function moreSuffix(extra)
+  return extra and extra > 0 and (" +" .. extra) or ""
+end
+
+local function sourceSummary(seg, faction)
+  local e = seg.entries
+  if seg.kind == "t" then return "Trainer" end
+  if seg.kind == "v" then
+    local rel, excluded = relevantVendors(e, faction)
+    if #rel == 0 then return "Vendor" end
+    local extra = (#rel - 1) + math.max(0, (seg.count or #e) - #e) + excluded
+    return "Vendor: " .. vendorName(rel[1]) .. moreSuffix(extra)
+  end
+  if seg.kind == "c" and #e > 0 then return "Cost: " .. costText(e[1]) end
+  if seg.kind == "q" and #e > 0 then
+    local rel, excluded = relevantQuests(e, faction)
+    local q = rel[1]
+    local side = SIDE_NAME[q[2]] and (" (" .. SIDE_NAME[q[2]] .. ")") or ""
+    local extra = (#rel - 1) + math.max(0, (seg.count or #e) - #e) + excluded
+    return "Quest: " .. (q[1] or "") .. side .. moreSuffix(extra)
+  end
+  if seg.kind == "d" and #e > 0 then
+    local zone = e[1][2] and e[1][2] ~= "" and (" (" .. e[1][2] .. ")") or ""
+    return "Drop: " .. (e[1][1] or "") .. zone .. moreSuffix((seg.count or #e) - 1)
+  end
+  if seg.kind == "o" and #e > 0 then
+    return "Loot: " .. (e[1][1] or "") .. moreSuffix((seg.count or #e) - 1)
+  end
+  if seg.kind == "p" and #e > 0 then
+    return "Found: " .. (e[1][1] or "") .. moreSuffix((seg.count or #e) - 1)
+  end
+  if seg.kind == "w" and #e > 0 then
+    return ("World drop: levels %s-%s"):format(e[1][1] or "?", e[1][2] or "?")
+  end
+  return nil
+end
+
+-- `faction` is "a"/"h", nil to detect, or false/"?" for unknown.
+function K:RecipeSourceSummary(u, faction)
+  local segs = self:ParseRecipeSource(u)
+  if #segs == 0 then return "Unknown source" end
+  if faction == nil then faction = self:PlayerFaction() end
+  if faction == false or faction == "?" then faction = nil end
+  local primary
+  for _, seg in ipairs(segs) do
+    if seg.kind ~= "c" then primary = seg; break end
+  end
+  return sourceSummary(primary or segs[1], faction) or "Unknown source"
+end
+
+function K:RecipeSourceDetail(u, faction)
+  local segs = self:ParseRecipeSource(u)
+  if #segs == 0 then return { "Source not recorded" } end
+  if faction == nil then faction = self:PlayerFaction() end
+  if faction == false or faction == "?" then faction = nil end
+  local lines = {}
+  for _, seg in ipairs(segs) do
+    local e = seg.entries
+    if seg.kind == "t" then
+      lines[#lines + 1] = seg.count > 1 and ("Trainer (%d trainers)"):format(seg.count) or "Trainer"
+    elseif seg.kind == "v" then
+      local rel, excluded = relevantVendors(e, faction)
+      lines[#lines + 1] = "Vendors" .. (seg.count > 0 and (" (" .. seg.count .. ")") or "")
+      for _, v in ipairs(rel) do
+        local extra = (v.limited and " · limited stock" or "")
+          .. (v.price and (" · " .. (copperText(v.price) or (v.price .. "c"))) or "")
+        lines[#lines + 1] = "  " .. vendorName(v, true) .. extra
+      end
+      local hidden = math.max(0, (seg.count or #e) - #e) + excluded
+      if hidden > 0 then lines[#lines + 1] = ("  +%d more vendors"):format(hidden) end
+    elseif seg.kind == "c" and #e > 0 then
+      lines[#lines + 1] = "Cost: " .. costText(e[1])
+    elseif seg.kind == "q" then
+      local rel, excluded = relevantQuests(e, faction)
+      lines[#lines + 1] = "Quests"
+      for _, q in ipairs(rel) do
+        local side = SIDE_NAME[q[2]] and (" " .. SIDE_NAME[q[2]]) or ""
+        local zone = q[3] and q[3] ~= "" and (" · " .. q[3]) or ""
+        local lvl = q[4] and q[4] ~= "" and (" · level " .. q[4]) or ""
+        lines[#lines + 1] = "  " .. (q[1] or "") .. side .. zone .. lvl
+      end
+      local hidden = math.max(0, (seg.count or #e) - #e) + excluded
+      if hidden > 0 then lines[#lines + 1] = ("  +%d more quests"):format(hidden) end
+    elseif seg.kind == "d" then
+      lines[#lines + 1] = "Drops" .. (seg.count > 0 and (" (" .. seg.count .. ")") or "")
+      for _, d in ipairs(e) do
+        local zone = d[2] and d[2] ~= "" and (" (" .. d[2] .. ")") or ""
+        local chance = d[3] and d[3] ~= "" and (" · " .. d[3] .. "%") or ""
+        lines[#lines + 1] = "  " .. (d[1] or "") .. zone .. chance
+      end
+      if (seg.count or #e) > #e then lines[#lines + 1] = ("  +%d more drop sources"):format((seg.count or #e) - #e) end
+    elseif seg.kind == "o" then
+      lines[#lines + 1] = "Loot objects"
+      for _, o in ipairs(e) do lines[#lines + 1] = "  " .. (o[1] or "") end
+      if (seg.count or #e) > #e then lines[#lines + 1] = ("  +%d more objects"):format((seg.count or #e) - #e) end
+    elseif seg.kind == "p" then
+      local zones = {}
+      for _, p in ipairs(e) do
+        zones[#zones + 1] = (p[1] or "") .. (p[2] and p[2] ~= "" and (" (" .. p[2] .. ")") or "")
+      end
+      lines[#lines + 1] = "Found in: " .. table.concat(zones, ", ")
+    elseif seg.kind == "w" and #e > 0 then
+      lines[#lines + 1] = ("World drop: levels %s-%s"):format(e[1][1] or "?", e[1][2] or "?")
+    end
+  end
+  return lines
+end
+
 local function recipeKey(prof, output)
   return (K:CatalogProf(prof) or "") .. ":" .. tostring(output)
 end
@@ -539,6 +772,7 @@ function K:MaterialPass(opts)
     untrainedAll = opts.untrained == "all",
     showUntrained = showUntrained and true or false,
     skills = skills,
+    faction = self:PlayerFaction(),
     knownByMat = knownByMat,
     knownOut = knownOut,
     sold = {}, vendor = {}, ah = {}, reagent = {}, resolve = {}, bop = {},
@@ -731,6 +965,8 @@ function K:MaterialRow(itemID, count, opts)
             bop = detail.bop, pending = detail.pending,
             reqSkill = reqSkill, mySkill = mySkill, trainTier = tier,
             skillLabel = self:UntrainedSkillText(rec.p, reqSkill, mySkill, tier),
+            source = rec.u,
+            sourceSummary = self:RecipeSourceSummary(rec.u, ctx.faction),
           }
         end
       end
@@ -852,6 +1088,7 @@ function K:MaterialsDisplayKey(display, expanded, sort, search, untrained, extra
         tostring(c.value), tostring(c.name or ""), tostring(c.tag or ""),
         tostring(c.complete), tostring(c.unlisted), tostring(c.bop),
         tostring(c.skillLabel or ""), tostring(c.trainTier or ""),
+        tostring(c.sourceSummary or ""),
       }, ":")
     end
   end
