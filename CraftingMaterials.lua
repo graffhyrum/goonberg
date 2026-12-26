@@ -251,31 +251,42 @@ local function vendorFromFields(f)
   }
 end
 
-local function relevantVendors(entries, faction)
+local function relevantBySide(entries, faction, sideOf)
   local same, shared, other = {}, {}, {}
-  for _, f in ipairs(entries) do
-    local v = vendorFromFields(f)
-    if v.side == "b" or v.side == "" then shared[#shared + 1] = v
-    elseif faction and v.side == faction then same[#same + 1] = v
-    else other[#other + 1] = v end
+  for _, e in ipairs(entries) do
+    local side = sideOf(e)
+    if side == "b" or side == "" then shared[#shared + 1] = e
+    elseif faction and side == faction then same[#same + 1] = e
+    else other[#other + 1] = e end
   end
   local out, excluded = {}, 0
   if faction then
-    for _, v in ipairs(same) do out[#out + 1] = v end
-    for _, v in ipairs(shared) do out[#out + 1] = v end
+    for _, e in ipairs(same) do out[#out + 1] = e end
+    for _, e in ipairs(shared) do out[#out + 1] = e end
     if #out == 0 then
-      -- No vendor for this faction: fall back to whatever vendors exist.
-      for _, v in ipairs(other) do out[#out + 1] = v end
+      -- Nothing for this faction: fall back to whatever entries exist.
+      for _, e in ipairs(other) do out[#out + 1] = e end
     else
       excluded = #other
     end
   else
-    -- Neutral or unknown faction: shared vendors first, then all others.
-    for _, v in ipairs(shared) do out[#out + 1] = v end
-    for _, v in ipairs(same) do out[#out + 1] = v end
-    for _, v in ipairs(other) do out[#out + 1] = v end
+    -- Neutral or unknown faction: shared entries first, then all others.
+    for _, e in ipairs(shared) do out[#out + 1] = e end
+    for _, e in ipairs(same) do out[#out + 1] = e end
+    for _, e in ipairs(other) do out[#out + 1] = e end
   end
   return out, excluded
+end
+
+local function relevantVendors(entries, faction)
+  local rel, excluded = relevantBySide(entries, faction, function(f) return f[1] or "" end)
+  local out = {}
+  for _, f in ipairs(rel) do out[#out + 1] = vendorFromFields(f) end
+  return out, excluded
+end
+
+local function relevantQuests(entries, faction)
+  return relevantBySide(entries, faction, function(q) return q[2] or "" end)
 end
 
 local function copperText(n)
@@ -318,8 +329,11 @@ local function sourceSummary(seg, faction)
   end
   if seg.kind == "c" and #e > 0 then return "Cost: " .. costText(e[1]) end
   if seg.kind == "q" and #e > 0 then
-    local side = SIDE_NAME[e[1][2]] and (" (" .. SIDE_NAME[e[1][2]] .. ")") or ""
-    return "Quest: " .. (e[1][1] or "") .. side .. moreSuffix((seg.count or #e) - 1)
+    local rel, excluded = relevantQuests(e, faction)
+    local q = rel[1]
+    local side = SIDE_NAME[q[2]] and (" (" .. SIDE_NAME[q[2]] .. ")") or ""
+    local extra = (#rel - 1) + math.max(0, (seg.count or #e) - #e) + excluded
+    return "Quest: " .. (q[1] or "") .. side .. moreSuffix(extra)
   end
   if seg.kind == "d" and #e > 0 then
     local zone = e[1][2] and e[1][2] ~= "" and (" (" .. e[1][2] .. ")") or ""
@@ -373,14 +387,16 @@ function K:RecipeSourceDetail(u, faction)
     elseif seg.kind == "c" and #e > 0 then
       lines[#lines + 1] = "Cost: " .. costText(e[1])
     elseif seg.kind == "q" then
+      local rel, excluded = relevantQuests(e, faction)
       lines[#lines + 1] = "Quests"
-      for _, q in ipairs(e) do
+      for _, q in ipairs(rel) do
         local side = SIDE_NAME[q[2]] and (" " .. SIDE_NAME[q[2]]) or ""
         local zone = q[3] and q[3] ~= "" and (" · " .. q[3]) or ""
         local lvl = q[4] and q[4] ~= "" and (" · level " .. q[4]) or ""
         lines[#lines + 1] = "  " .. (q[1] or "") .. side .. zone .. lvl
       end
-      if (seg.count or #e) > #e then lines[#lines + 1] = ("  +%d more quests"):format((seg.count or #e) - #e) end
+      local hidden = math.max(0, (seg.count or #e) - #e) + excluded
+      if hidden > 0 then lines[#lines + 1] = ("  +%d more quests"):format(hidden) end
     elseif seg.kind == "d" then
       lines[#lines + 1] = "Drops" .. (seg.count > 0 and (" (" .. seg.count .. ")") or "")
       for _, d in ipairs(e) do

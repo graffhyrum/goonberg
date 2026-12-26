@@ -85,6 +85,46 @@ assert(dropDetail:find("World drop: levels 5-25", 1, true), dropDetail)
 
 eq(K:RecipeSourceSummary("q1:Wild Hearts|h||11"), "Quest: Wild Hearts (Horde)")
 assert(table.concat(K:RecipeSourceDetail("q1:Wild Hearts|h||11"), "\n"):find("level 11", 1, true))
+
+-- Dual-faction quests follow the player's faction regardless of entry order.
+local bisque = "q2:Soothing Turtle Bisque|a||31;Soothing Turtle Bisque|h||31"
+local vest = "q2:Wild Leather Vest|h||45;Wild Leather Vest|a||45"
+playerFaction = "h"
+eq(K:RecipeSourceSummary(bisque), "Quest: Soothing Turtle Bisque (Horde) +1", "horde picks Horde quest listed second")
+eq(K:RecipeSourceSummary(vest), "Quest: Wild Leather Vest (Horde) +1", "horde picks Horde quest listed first")
+local hordeQuestDetail = table.concat(K:RecipeSourceDetail(bisque), "\n")
+assert(hordeQuestDetail:find("Soothing Turtle Bisque Horde · level 31", 1, true), hordeQuestDetail)
+assert(hordeQuestDetail:find("+1 more quests", 1, true), "excluded Alliance quest should be counted")
+assert(not hordeQuestDetail:find("Soothing Turtle Bisque Alliance", 1, true), "opposite-faction quest in detail")
+playerFaction = "a"
+eq(K:RecipeSourceSummary(bisque), "Quest: Soothing Turtle Bisque (Alliance) +1", "alliance picks Alliance quest listed first")
+eq(K:RecipeSourceSummary(vest), "Quest: Wild Leather Vest (Alliance) +1", "alliance picks Alliance quest listed second")
+local allianceQuestDetail = table.concat(K:RecipeSourceDetail(vest), "\n")
+assert(allianceQuestDetail:find("Wild Leather Vest Alliance · level 45", 1, true), allianceQuestDetail)
+assert(allianceQuestDetail:find("+1 more quests", 1, true), "excluded Horde quest should be counted")
+assert(not allianceQuestDetail:find("Wild Leather Vest Horde", 1, true), "opposite-faction quest in detail")
+
+-- Neutral quest is preferred alongside the player's faction; opposite faction is excluded.
+local quarry = "q2:The Quarry's Smith|||10;This Is Spinal Axe|h||10"
+eq(K:RecipeSourceSummary(quarry), "Quest: The Quarry's Smith +1", "alliance prefers neutral quest")
+local quarryDetail = table.concat(K:RecipeSourceDetail(quarry), "\n")
+assert(quarryDetail:find("The Quarry's Smith · level 10", 1, true), quarryDetail)
+assert(quarryDetail:find("+1 more quests", 1, true), quarryDetail)
+assert(not quarryDetail:find("This Is Spinal Axe", 1, true), "opposite-faction quest in detail")
+playerFaction = "h"
+eq(K:RecipeSourceSummary(quarry), "Quest: This Is Spinal Axe (Horde) +1", "horde prefers same-faction quest")
+assert(table.concat(K:RecipeSourceDetail(quarry), "\n"):find("The Quarry's Smith · level 10", 1, true))
+
+-- Only opposite-faction quests: fall back cleanly with their faction tag.
+local hordeOnlyQuest = "q1:Wild Hearts|h||11"
+playerFaction = "h"
+eq(K:RecipeSourceSummary(hordeOnlyQuest), "Quest: Wild Hearts (Horde)")
+playerFaction = "a"
+eq(K:RecipeSourceSummary(hordeOnlyQuest), "Quest: Wild Hearts (Horde)", "opposite-faction fallback summary")
+local fallbackDetail = table.concat(K:RecipeSourceDetail(hordeOnlyQuest), "\n")
+assert(fallbackDetail:find("Wild Hearts Horde · level 11", 1, true), fallbackDetail)
+assert(not fallbackDetail:find("%+1", 1), "opposite-faction fallback should not count excluded quests")
+playerFaction = "h"
 eq(K:RecipeSourceSummary("o1:Small Brown-wrapped Package|15699"), "Loot: Small Brown-wrapped Package")
 eq(K:RecipeSourceSummary("p1:Molten Core|7"), "Found: Molten Core")
 eq(K:RecipeSourceSummary("w:5|25"), "World drop: levels 5-25")
@@ -123,5 +163,35 @@ for _, rec in ipairs(catalog) do
     break
   end
 end
+
+-- Shipped dual-faction quest recipes show only the player's faction's quest.
+local otherSide = { a = "Alliance", h = "Horde" }
+local dualChecked = 0
+for _, rec in ipairs(catalog) do
+  local q = type(rec.u) == "string" and rec.u:match("^q%d+:([^~]+)")
+  if q and q:find(";", 1, true) then
+    local names, sides = {}, {}
+    for entry in q:gmatch("[^;]+") do
+      local side = entry:match("|([ah])|")
+      if side then sides[side] = true; names[side] = entry:match("^([^|]+)") end
+    end
+    if sides.a and sides.h then
+      for _, faction in ipairs({ "h", "a" }) do
+        local enemy = faction == "h" and "a" or "h"
+        playerFaction = faction
+        local summary = K:RecipeSourceSummary(rec.u)
+        assert(summary:find("^Quest: " .. names[faction] .. " %(" .. otherSide[faction] .. "%)", 1),
+          rec.o .. " " .. summary)
+        local lines = table.concat(K:RecipeSourceDetail(rec.u), "\n")
+        assert(lines:find(names[faction] .. " " .. otherSide[faction], 1, true), rec.o .. " detail missing own faction")
+        assert(not lines:find(names[enemy] .. " " .. otherSide[enemy], 1, true),
+          rec.o .. " detail lists opposing faction")
+      end
+      dualChecked = dualChecked + 1
+    end
+  end
+end
+eq(dualChecked, 7, "dual-faction quest recipes in catalog")
+playerFaction = "h"
 
 print("ok")

@@ -2,12 +2,14 @@
 -- From the repo root: lua5.1 tools/tests/test_craft_materials_source_ui.lua
 local now = 1700000000
 local PEARL = 5498
-local VENDOR_RECIPE, TRAINER_RECIPE, QUEST_RECIPE, LONG_DROP_RECIPE = 9001, 9002, 9003, 9004
+local VENDOR_RECIPE, TRAINER_RECIPE, QUEST_RECIPE, DUAL_QUEST_RECIPE, LONG_DROP_RECIPE =
+  9001, 9002, 9003, 9005, 9004
 local names = {
   [PEARL] = "Small Lustrous Pearl",
   [VENDOR_RECIPE] = "Pearl-handled Dagger",
   [TRAINER_RECIPE] = "Pearl Elixir",
   [QUEST_RECIPE] = "Pearl Robe",
+  [DUAL_QUEST_RECIPE] = "Soothing Turtle Bisque",
   [LONG_DROP_RECIPE] = "Pearl Bracers",
 }
 local realm = { items = {}, recipes = {}, lastScan = now - 600 }
@@ -138,6 +140,8 @@ fi.RecipeCatalog = {
       s = 1, k = 125 },
     { p = "Alchemy", o = TRAINER_RECIPE, n = 1, r = { PEARL, 1 }, u = "t", s = 2, k = 60 },
     { p = "Tailoring", o = QUEST_RECIPE, n = 1, r = { PEARL, 1 }, u = "q1:Wild Hearts|h||11", s = 3, k = 200 },
+    { p = "Cooking", o = DUAL_QUEST_RECIPE, n = 1, r = { PEARL, 1 },
+      u = "q2:Soothing Turtle Bisque|a||31;Soothing Turtle Bisque|h||31", s = 5, k = 175 },
     { p = "Leatherworking", o = LONG_DROP_RECIPE, n = 1, r = { PEARL, 1 },
       u = "d8:Ursal the Mauler|Teldrassil|6.25;Mother Fang|Elwynn Forest|0.79;Frostmane Hideskinner|Dun Morogh|0.71",
       s = 4, k = 90 },
@@ -213,6 +217,42 @@ local questRow = findRow(QUEST_RECIPE)
 assert(questRow and questRow.src.text:find("Quest: Wild Hearts (Horde)", 1, true), questRow.src.text)
 assert(questRow.src.text:find("another profession", 1, true), questRow.src.text)
 
+-- Dual-faction quests honor the player's faction in both the sub-row and tooltip.
+local tipText
+local dualQuestRow = findRow(DUAL_QUEST_RECIPE)
+assert(dualQuestRow and dualQuestRow.src.text:find("Quest: Soothing Turtle Bisque (Horde) +1", 1, true),
+  dualQuestRow and dualQuestRow.src.text)
+tip.lines = {}
+dualQuestRow.scripts.OnEnter(dualQuestRow)
+tipText = table.concat(tip.lines, "\n")
+assert(tipText:find("Soothing Turtle Bisque Horde", 1, true), tipText)
+assert(tipText:find("+1 more quests", 1, true), tipText)
+assert(not tipText:find("Soothing Turtle Bisque Alliance", 1, true), "opposite-faction quest in tooltip")
+
+playerFaction = "Alliance"
+UI:RefreshMaterials("faction")
+dualQuestRow = findRow(DUAL_QUEST_RECIPE)
+assert(dualQuestRow and dualQuestRow.src.text:find("Quest: Soothing Turtle Bisque (Alliance) +1", 1, true),
+  dualQuestRow and dualQuestRow.src.text)
+tip.lines = {}
+dualQuestRow.scripts.OnEnter(dualQuestRow)
+tipText = table.concat(tip.lines, "\n")
+assert(tipText:find("Soothing Turtle Bisque Alliance", 1, true), tipText)
+assert(tipText:find("+1 more quests", 1, true), tipText)
+assert(not tipText:find("Soothing Turtle Bisque Horde", 1, true), "opposite-faction quest in tooltip")
+
+-- Opposite-faction-only quests fall back with their faction tag and no excluded count.
+local fallbackQuestRow = findRow(QUEST_RECIPE)
+assert(fallbackQuestRow and fallbackQuestRow.src.text:find("Quest: Wild Hearts (Horde)", 1, true),
+  fallbackQuestRow and fallbackQuestRow.src.text)
+tip.lines = {}
+fallbackQuestRow.scripts.OnEnter(fallbackQuestRow)
+tipText = table.concat(tip.lines, "\n")
+assert(tipText:find("Wild Hearts Horde · level 11", 1, true), tipText)
+assert(not tipText:find("%+1 more quests", 1, true), "no excluded quests on fallback")
+playerFaction = "Horde"
+UI:RefreshMaterials("faction")
+
 local dropRow = findRow(LONG_DROP_RECIPE)
 assert(dropRow and dropRow.src.text:find("Drop: Ursal the Mauler (Teldrassil) +7", 1, true), dropRow.src.text)
 assert(#dropRow.src.text <= 74, "long sub-row source must be clipped: " .. dropRow.src.text)
@@ -220,7 +260,7 @@ assert(#dropRow.src.text <= 74, "long sub-row source must be clipped: " .. dropR
 -- Hover tooltip carries full details even when the sub-row trims the summary.
 tip.lines = {}
 vendorRow.scripts.OnEnter(vendorRow)
-local tipText = table.concat(tip.lines, "\n")
+tipText = table.concat(tip.lines, "\n")
 assert(tipText:find("Recipe source", 1, true), tipText)
 assert(tipText:find("Hagrus (Orgrimmar) [H] · limited stock · 1s", 1, true), tipText)
 assert(tipText:find("Ranik (The Barrens)", 1, true), tipText)
