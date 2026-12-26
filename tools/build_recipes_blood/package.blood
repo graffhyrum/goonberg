@@ -1,0 +1,5 @@
+Package {
+    name: "build_recipes"
+    version: "0.1.0"
+    entry: "build_recipes.main"
+}

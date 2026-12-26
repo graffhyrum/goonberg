@@ -1,0 +1,142 @@
+namespace build_recipes
+
+@derive(std.Show) pub enum Fail {
+    Msg { text: str },
+}
+
+fn die(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    1
+}
+
+fn read_html(path: str) -> str needs { std.sys.Fs } fails { Fail } {
+    let bytes = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => fail .Msg { text: "cannot read $path" },
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind == .File
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+fn catalog_path() -> str needs { std.sys.Fs } fails { Fail } {
+    let prefixes = ["", "..", "../..", "../../.."]
+    for prefix in prefixes {
+        let crafting = if prefix == "" { "Crafting" } else { std.path.join(prefix, "Crafting") }
+        let tools_py = if prefix == "" { "tools/build_recipes.py" } else { std.path.join(prefix, "tools/build_recipes.py") }
+        let crafting_ok = try { std.sys.Fs.exists(crafting)? } catch { std.sys.IoError { .. } => false }
+        if crafting_ok && is_file(tools_py) {
+            let rel = std.path.join(crafting, "Catalog.lua")
+            return try {
+                std.path.resolve(rel)?
+            } catch {
+                std.sys.IoError { .. } => rel,
+            }
+        }
+    }
+    fail .Msg { text: "cannot find Crafting/Catalog.lua from cwd" }
+}
+
+fn load_html(slug: str, html_dir: str) -> str needs { std.sys.Fs } fails { Fail } {
+    read_html(std.path.join(html_dir, "$slug.html"))?
+}
+
+fn load_item_html(item_id: u64, html_dir: str) -> str needs { std.sys.Fs } fails { Fail } {
+    let path = std.path.join(std.path.join(html_dir, "items"), "$item_id.html")
+    if !is_file(path) {
+        fail .Msg { text: "missing offline item page $path (live HTTPS fetch stays in tools/build_recipes.py)" }
+    }
+    read_html(path)?
+}
+
+fn enchanting_from_item_pages(html: str, prof: str, html_dir: str) -> Vec<Recipe> needs { std.sys.Fs } fails { Fail } {
+    let found: Vec<Recipe> = []
+    let seen: Set<i64> = Set.new()
+    for item_id in enchanting_item_ids(html) {
+        let rec = parse_item_craft_html(load_item_html(item_id, html_dir)?, item_id, prof)
+        if rec is .Some(r) && seen.insert(r.o) { found.push(r) }
+    }
+    found
+}
+
+fn merge_enchanting(payload: Vec<Recipe>, extra: Vec<Recipe>) -> Vec<Recipe> {
+    let by_out: Map<i64, Recipe> = Map.new()
+    for rec in payload { by_out.insert(rec.o, rec.clone()) }
+    for rec in extra {
+        if !by_out.contains(rec.o) { by_out.insert(rec.o, rec.clone()) }
+    }
+    let out: Vec<Recipe> = []
+    for k in by_out.keys_view() {
+        if by_out.get_cloned(k) is .Some(r) { out.push(r) }
+    }
+    out
+}
+
+pub fn lua_recipe_count(lua: str) -> u64 {
+    std.text.count(lua, "    { p = \"")
+}
+
+pub fn build_from_dir(html_dir: str) -> (Vec<str>, str, u64) needs { std.sys.Fs } fails { Fail } {
+    let all_recs: Vec<Recipe> = []
+    let build: Option<str> = .None
+    let lines: Vec<str> = []
+    for prof in professions() {
+        let html = load_html(prof.slug, html_dir)?
+        let parsed = parse_profession_html(html, prof.slug, prof.name)
+        let recs = parsed.recs
+        if prof.slug == "enchanting" {
+            recs = merge_enchanting(recs, enchanting_from_item_pages(html, prof.name, html_dir)?)
+        }
+        if recs.is_empty() {
+            fail .Msg { text: "no item-making recipes parsed for ${prof.slug}" }
+        }
+        let n = recs.len()
+        for rec in recs { all_recs.push(rec.clone()) }
+        if build is .None { build = parsed.build }
+        lines.push("${prof.name}: $n recipes")
+    }
+    sort_recipes(mut all_recs)
+    let n = all_recs.len()
+    let source = if build is .Some(b) {
+        "ForeverChanges profession pages (client $b)"
+    } else {
+        "ForeverChanges profession pages"
+    }
+    let lua = render_lua(all_recs, source, build)
+    (lines, lua, n)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 {
+            return die("usage: build_recipes path/to/html-dir\nlive HTTPS fetch stays in tools/build_recipes.py (Blood pkg/http TLS is unaudited)")
+        }
+        let html_dir = args[0].clone()
+        try {
+            let (lines, lua, n) = build_from_dir(html_dir)?
+            let out = catalog_path()?
+            let parent = std.path.parent(out) ?? "."
+            std.sys.Fs.make_dir_all(parent)?
+            std.sys.write_text(out, lua)?
+            for line in lines {
+                let msg = "$line\n"
+                std.sys.Stdio.write_out(msg)?
+            }
+            let done = "wrote $out ($n recipes)\n"
+            std.sys.Stdio.write_out(done)?
+            0
+        } catch {
+            Fail.Msg { text } => die(text),
+            std.sys.IoError { path, kind: _ } => die("io error: $path"),
+        }
+    }
+}
