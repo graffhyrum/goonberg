@@ -862,7 +862,10 @@ local function candKey(c)
   }, ":")
 end
 
-local function candBefore(a, b)
+-- `keys` holds one precomputed candKey per candidate, so sorting never rebuilds
+-- strings in the comparator. Kept outside the candidate tables: they are returned
+-- to callers as row.allCandidates / row.candidates.
+local function candBefore(a, b, keys)
   local aa, ba = activeCand(a), activeCand(b)
   if aa ~= ba then return aa end
   local av, bv = a.complete and a.value, b.complete and b.value
@@ -871,13 +874,13 @@ local function candBefore(a, b)
   if bv and not av then return false end
   local as, bs = a.soldPerDay or 0, b.soldPerDay or 0
   if as ~= bs then return as > bs end
-  return candKey(a) < candKey(b)
+  return keys[a] < keys[b]
 end
 
-local function consider(best, cand)
+local function consider(best, cand, keys)
   if not activeCand(cand) then return best end
   if not best then return cand end
-  if candBefore(cand, best) then return cand end
+  if candBefore(cand, best, keys) then return cand end
   return best
 end
 
@@ -973,15 +976,17 @@ function K:MaterialRow(itemID, count, opts)
     end
   end
 
-  table.sort(cands, candBefore)
+  local keys = {}
+  for _, c in ipairs(cands) do keys[c] = candKey(c) end
+  table.sort(cands, function(a, b) return candBefore(a, b, keys) end)
 
   local best
-  for _, c in ipairs(cands) do best = consider(best, c) end
+  for _, c in ipairs(cands) do best = consider(best, c, keys) end
   -- no active listed option: an illiquid craft may still be the least-bad pick
   if not best then
     for _, c in ipairs(cands) do
       if c.complete and c.value and (not best or c.value > best.value
-          or (c.value == best.value and candKey(c) < candKey(best))) then
+          or (c.value == best.value and keys[c] < keys[best])) then
         best = c
       end
     end

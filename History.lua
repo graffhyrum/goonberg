@@ -43,7 +43,19 @@ H.DAY = DAY
 -- "Saved compactly" below). A history changed in place no longer is that string: it's
 -- forgotten at once, so the old string isn't kept in memory until logout for nothing.
 local unpacked = setmetatable({}, { __mode = "k" })
-local function changed(h) unpacked[h] = nil end
+-- H.Stats cache, keyed by the item table and guarded by every input Stats reads.
+-- statsByH indexes the entries by it.h so an in-place history change (changed(h))
+-- can invalidate them in O(1). Weak keys keep unpacked items and views collectable.
+local statsCache = setmetatable({}, { __mode = "k" })
+local statsByH = setmetatable({}, { __mode = "k" })
+local function changed(h)
+  unpacked[h] = nil
+  local byH = statsByH[h]
+  if byH then
+    for it in pairs(byH) do statsCache[it] = nil end
+    statsByH[h] = nil
+  end
+end
 
 -- Units that left the AH at point i of a history (i: the index of its time): the drop
 -- recorded there, unless the next scan, within 3 hours, has (nearly) all of them back.
@@ -554,6 +566,20 @@ local LONGEST = WIN_LIST[#WIN_LIST][2]
 function H.Stats(it, now)
   now = now or time()
   local h = it.h or {}
+  local n, t0, m0, q0, s0 = #h, h[#h - 3], h[#h - 2], h[#h - 1], h[#h]
+  local cached = statsCache[it]
+  if cached and cached.h == h and cached.n == n and cached.now == now
+      and cached.t0 == t0 and cached.m0 == m0 and cached.q0 == q0 and cached.s0 == s0
+      and cached.mkt == it.mkt and cached.min == it.min
+      and cached.qty == it.qty and cached.cnt == it.cnt
+      and cached.seen == it.seen and cached.imported == it.imported
+      and cached.packT == it.packT then
+    -- Always return a fresh table: Overview's addItem (and tests) write into the
+    -- returned stats row, so a cached table must never escape as-is.
+    local s = {}
+    for k, v in pairs(cached.s) do s[k] = v end
+    return s
+  end
   local s = { price = it.mkt, min = it.min, qty = it.qty or 0, listings = it.cnt or 0, seen = it.seen }
   -- Changes are measured back from the item's latest price (not from "now"), so an
   -- item last seen yesterday shows how it moved up to then. The reference price for
@@ -570,7 +596,6 @@ function H.Stats(it, now)
   local sold15, sold1, sold6, sold12, sold24, sold7, watched = 0, 0, 0, 0, 0, 0, 0
   local found, nextW, nWin = {}, 1, #WIN_LIST
   local stopT = math.min(ref - 2 * LONGEST, now - 7 * DAY)
-  local n = #h
   local i = n - STRIDE + 1
   while i >= 1 do
     local t = h[i]
@@ -605,6 +630,20 @@ function H.Stats(it, now)
   s.sold15, s.sold1, s.sold6, s.sold12, s.sold24, s.sold7 = sold15, sold1, sold6, sold12, sold24, sold7
   s.watched = watched
   s.soldPerDay = watched >= 3 * 3600 and (sold7 / (watched / DAY)) or nil
+  local snapshot = {}
+  for k, v in pairs(s) do snapshot[k] = v end
+  if cached then
+    local staleByH = statsByH[cached.h]
+    if staleByH then staleByH[it] = nil end
+  end
+  statsCache[it] = {
+    h = h, n = n, now = now, t0 = t0, m0 = m0, q0 = q0, s0 = s0,
+    mkt = it.mkt, min = it.min, qty = it.qty, cnt = it.cnt,
+    seen = it.seen, imported = it.imported, packT = it.packT, s = snapshot,
+  }
+  local byH = statsByH[h]
+  if not byH then byH = setmetatable({}, { __mode = "k" }); statsByH[h] = byH end
+  byH[it] = true
   return s
 end
 
