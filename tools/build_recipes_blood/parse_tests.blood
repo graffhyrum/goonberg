@@ -1,0 +1,146 @@
+namespace build_recipes
+
+const ROWS_HTML: str = r#"
+<html><body>
+<script>self.__next_f.push([1,"77:[\"$\",\"$L78\",null,{\"profession\":{\"slug\":\"blacksmithing\",\"name\":\"Blacksmithing\"},\"rows\":[{\"spell\":6517,\"id\":5540,\"count\":1,\"reagents\":[{\"id\":2841,\"count\":6},{\"id\":3466,\"count\":1},{\"id\":5498,\"count\":2},{\"id\":3478,\"count\":2}]}],\"build\":\"1.60.1.71619\"}]"])</script>
+</body></html>
+"#
+
+const ENCHANT_HTML: str = r#"
+<html><body>
+<ul>
+<li id="r-20744"><a href="/item/20744/minor-wizard-oil"><span>Minor Wizard Oil</span></a></li>
+</ul>
+<script>self.__next_f.push([1,"{\"recipes\":{\"7421\":{\"name\":\"Runed Copper Rod\",\"makes\":{\"id\":6218,\"count\":1},\"reagents\":[{\"id\":6217,\"count\":1},{\"id\":247786,\"count\":1}]}},\"build\":\"1.60.1.71619\"}"])</script>
+</body></html>
+"#
+
+const ITEM_HTML: str = """
+<html><body>
+<h2>How to make it</h2>
+<div class="it-craft"><h3>Enchanting</h3>
+<p class="it-craft-label">Reagents</p>
+<div class="it-craft-mats">
+<a href="/item/10940/strange-dust" class="it-craft-slot"><span class="it-craft-icon"><b>2</b></span><span>Strange Dust</span></a>
+<a href="/item/3371/empty-vial" class="it-craft-slot"><span class="it-craft-icon"><b>1</b></span><span>Empty Vial</span></a>
+</div>
+<p class="it-craft-label">Recipe</p>
+</div>
+</body></html>
+"""
+
+test "blacksmithing rows include small lustrous pearl" {
+    let parsed = parse_profession_html(ROWS_HTML, "blacksmithing", "Blacksmithing")
+    assert parsed.build == .Some("1.60.1.71619")
+    assert parsed.recs.len() == 1
+    let rec = parsed.recs[0]
+    assert rec.o == 5540
+    assert rec.r == [2841, 6, 3466, 1, 5498, 2, 3478, 2]
+    assert rec.r.contains(5498)
+}
+
+test "enchanting keeps item-making formulas" {
+    let parsed = parse_profession_html(ENCHANT_HTML, "enchanting", "Enchanting")
+    assert parsed.recs.len() == 1
+    assert parsed.recs[0].o == 6218
+    let ids = enchanting_item_ids(ENCHANT_HTML)
+    assert ids == [20744]
+    let oil = parse_item_craft_html(ITEM_HTML, 20744, "Enchanting")
+    let .Some(r) = oil else { assert false }
+    assert r.r == [10940, 2, 3371, 1]
+}
+
+test "shipped catalog lists pearl handled dagger" {
+    provide { std.sys.Host } {
+        let path = "../../Crafting/Catalog.lua"
+        let text = std.sys.Fs.read_text(path)?
+        let mats = std.sys.Fs.read_text("../tests/test_craft_materials.lua")?
+        assert mats.contains("Small Lustrous Pearl")
+        assert text.contains("{ p = \"Blacksmithing\", o = 5540, n = 1, r = { 2841, 6, 3466, 1, 5498, 2, 3478, 2 }")
+        assert text.contains("{ p = \"Enchanting\", o = 16207, n = 1, r = { 16206, 1, 13926, 1, 16204, 10, 16203, 4, 14343, 4, 14344, 2 }")
+        assert std.text.count(text, "{ p = \"") > 1000
+    }
+}
+
+test "empty page yields no recipes" {
+    let parsed = parse_profession_html("", "alchemy", "Alchemy")
+    assert parsed.recs.is_empty()
+    assert parsed.build is .None
+}
+
+test "malformed next payload is skipped" {
+    let html = "<html><script>self.__next_f.push([1, not-json])</script></html>"
+    let parsed = parse_profession_html(html, "alchemy", "Alchemy")
+    assert parsed.recs.is_empty()
+}
+
+test "malformed json value after rows key is ignored" {
+    let html = "<html><body><script>self.__next_f.push([1,\"{\\\"rows\\\":[}\"])</script></body></html>"
+    let parsed = parse_profession_html(html, "mining", "Mining")
+    assert parsed.recs.is_empty()
+}
+
+test "item page without profession name returns none" {
+    let oil = parse_item_craft_html(ITEM_HTML, 20744, "Alchemy")
+    assert oil is .None
+}
+
+test "item page without reagents returns none" {
+    let html = "<html><body>Enchanting<div class=\"it-craft\"><p>none</p></div></body></html>"
+    let oil = parse_item_craft_html(html, 1, "Enchanting")
+    assert oil is .None
+}
+
+test "extract_json_value missing key" {
+    assert extract_json_text("{\"rows\":[]}", "recipes") is .None
+}
+
+test "extract_json_value balanced object" {
+    let got = extract_json_text("xx {\"rows\": [{\"id\": 1}]} yy", "rows")
+    assert got == .Some("[{\"id\": 1}]")
+}
+
+test "flatten skips non-dict and non-positive reagents" {
+    let doc = std.json.Doc.parse("[1, {\"id\": 0, \"count\": 2}, {\"id\": 5, \"count\": 0}, {\"id\": 7, \"count\": 3}]")?
+    let flat = flatten_reagents(.Some(doc.root()))
+    assert flat == [5, 1, 7, 3]
+}
+
+test "n formats as integer when whole" {
+    assert format_n(1.0) == "1"
+    assert format_n(2.0) == "2"
+}
+
+test "lua recipe omits spell when missing" {
+    let rec = Recipe { p: "Enchanting", o: 11287, n: 1.0, r: [4470, 1, 10938, 1], s: .None }
+    assert lua_recipe(rec) == "    { p = \"Enchanting\", o = 11287, n = 1, r = { 4470, 1, 10938, 1 } },"
+}
+
+test "zero recipes is the empty-profession error path" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("recipes-empty")?
+        defer std.r#test.TempDir.close(move t)?
+        let failed = try {
+            let _ = build_from_dir(t.path())?
+            ""
+        } catch { Fail.Msg { text } => text }
+        assert failed.contains("cannot read")
+    }
+}
+
+test "empty profession html yields no item-making recipes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("recipes-blank")?
+        defer std.r#test.TempDir.close(move t)?
+        let slugs = ["alchemy", "blacksmithing", "enchanting", "engineering", "leatherworking", "tailoring", "mining", "cooking", "first-aid"]
+        for slug in slugs {
+            std.sys.write_text(t.join("$slug.html"), "<html></html>")?
+        }
+        std.sys.Fs.make_dir_all(t.join("items"))?
+        let failed = try {
+            let _ = build_from_dir(t.path())?
+            ""
+        } catch { Fail.Msg { text } => text }
+        assert failed == "no item-making recipes parsed for alchemy"
+    }
+}

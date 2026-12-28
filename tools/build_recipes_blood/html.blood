@@ -1,0 +1,229 @@
+namespace build_recipes
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 12 || b == 11
+}
+
+priv fn starts_at(s: str, at: u64, needle: str) -> bool {
+    if at + needle.len() > s.len() { return false }
+    s[at..at + needle.len()] == needle
+}
+
+priv fn find_sub(s: str, from: u64, needle: str) -> Option<u64> {
+    if from > s.len() { return .None }
+    std.text.find_sub_in(s, from, s.len(), needle)
+}
+
+priv fn skip_space(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && is_space(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn parse_u64_digits(s: str, at: u64) -> Option<(u64, u64)> {
+    if at >= s.len() || !is_digit(s.byte(at)) { return .None }
+    let i = at
+    let n: u64 = 0
+    while i < s.len() && is_digit(s.byte(i)) {
+        n = n * 10 + (s.byte(i) - '0').to_u64()
+        i += 1
+    }
+    .Some((n, i))
+}
+
+/// Next.js flight payloads: `self.__next_f.push([.*?])\s*</script>` with `re.S`.
+pub fn next_payloads(html: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let prefix = "self.__next_f.push("
+    let from: u64 = 0
+    while find_sub(html, from, prefix) is .Some(p) {
+        let start = p + prefix.len()
+        from = p + 1
+        if start >= html.len() || html.byte(start) != '[' { continue }
+        let j = start + 1
+        let found = false
+        while j < html.len() {
+            if html.byte(j) == ']' && j + 1 < html.len() && html.byte(j + 1) == ')' {
+                let after = skip_space(html, j + 2)
+                if starts_at(html, after, "</script>") {
+                    let raw = html[start..j + 1]
+                    if payload_string(raw) is .Some(text) { out.push(text) }
+                    from = after + 9
+                    found = true
+                    break
+                }
+            }
+            j += 1
+        }
+        if !found { break }
+    }
+    out
+}
+
+priv fn payload_string(raw: str) -> Option<str> {
+    let doc = std.json.Doc.parse(raw) ?? return .None
+    let root = doc.root()
+    if !root.is_array() || root.len() < 2 { return .None }
+    let .Some(second) = root.at(1) else { return .None }
+    second.as_str()
+}
+
+/// Balanced-brace extract of the JSON value after `"key":`.
+pub fn extract_json_text(s: str, key: str) -> Option<str> {
+    let needle = "\"$key\":"
+    let .Some(i) = find_sub(s, 0, needle) else { return .None }
+    let j = i + needle.len()
+    while j < s.len() && (s.byte(j) == ' ' || s.byte(j) == '\t' || s.byte(j) == '\n') {
+        j += 1
+    }
+    if j >= s.len() { return .None }
+    let opener = s.byte(j)
+    if opener != '{' && opener != '[' { return .None }
+    let closer: u8 = if opener == '{' { '}' } else { ']' }
+    let depth: u64 = 0
+    let in_str = false
+    let esc = false
+    let k = j
+    while k < s.len() {
+        let ch = s.byte(k)
+        if in_str {
+            if esc { esc = false }
+            else if ch == '\\' { esc = true }
+            else if ch == '"' { in_str = false }
+            k += 1
+            continue
+        }
+        if ch == '"' { in_str = true }
+        else if ch == opener { depth += 1 }
+        else if ch == closer {
+            depth -= 1
+            if depth == 0 { return .Some(s[j..k + 1].clone()) }
+        }
+        k += 1
+    }
+    .None
+}
+
+pub fn find_build(payload: str) -> Option<str> {
+    let needle = "\"build\":\""
+    let .Some(i) = find_sub(payload, 0, needle) else { return .None }
+    let start = i + needle.len()
+    let .Some(end) = find_sub(payload, start, "\"") else { return .None }
+    .Some(payload[start..end].clone())
+}
+
+/// Crafted-item IDs: `<li id="r-(\d+)"><a href="/item/\1/`
+pub fn enchanting_item_ids(html: str) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    let prefix = "<li id=\"r-"
+    let from: u64 = 0
+    while find_sub(html, from, prefix) is .Some(p) {
+        from = p + 1
+        let .Some((n, after_digits)) = parse_u64_digits(html, p + prefix.len()) else { continue }
+        let mid = "\"><a href=\"/item/"
+        if !starts_at(html, after_digits, mid) { continue }
+        let href_digits = after_digits + mid.len()
+        let .Some((n2, after2)) = parse_u64_digits(html, href_digits) else { continue }
+        if n2 != n { continue }
+        if after2 >= html.len() || html.byte(after2) != '/' { continue }
+        if seen.insert(n) { ids.push(n) }
+    }
+    ids
+}
+
+priv fn first_group_dotstar(html: str, open: str, close: str) -> Option<str> {
+    let .Some(i) = find_sub(html, 0, open) else { return .None }
+    let start = i + open.len()
+    let .Some(end) = find_sub(html, start, close) else { return .None }
+    .Some(html[start..end].clone())
+}
+
+priv fn craft_block(html: str) -> Option<str> {
+    // First alternative: <div class="it-craft">(.*?)</div>\s*<p class="it-craft-was"
+    let open = "<div class=\"it-craft\">"
+    let from: u64 = 0
+    while find_sub(html, from, open) is .Some(i) {
+        let start = i + open.len()
+        let search = start
+        let matched: Option<str> = .None
+        while find_sub(html, search, "</div>") is .Some(end) {
+            let after = skip_space(html, end + 6)
+            if starts_at(html, after, "<p class=\"it-craft-was\"") {
+                matched = .Some(html[start..end].clone())
+                break
+            }
+            search = end + 1
+        }
+        if matched is .Some(chunk) { return .Some(chunk) }
+        from = i + 1
+    }
+    // Second alternative: <div class="it-craft">(.*?)<p class="it-craft-label">Recipe
+    first_group_dotstar(html, open, "<p class=\"it-craft-label\">Recipe")
+}
+
+priv fn reagents_fallback_chunk(html: str) -> Option<str> {
+    let open = "<p class=\"it-craft-label\">Reagents</p>"
+    let .Some(i) = find_sub(html, 0, open) else { return .None }
+    let after = skip_space(html, i + open.len())
+    let mats = "<div class=\"it-craft-mats\">"
+    if !starts_at(html, after, mats) { return .None }
+    let start = after + mats.len()
+    let .Some(end) = find_sub(html, start, "</div>") else { return .None }
+    .Some(html[start..end].clone())
+}
+
+priv fn mats_html(chunk: str) -> str {
+    let open = "<div class=\"it-craft-mats\">"
+    if find_sub(chunk, 0, open) is .Some(i) {
+        let start = i + open.len()
+        if find_sub(chunk, start, "</div>") is .Some(end) {
+            return chunk[start..end].clone()
+        }
+    }
+    chunk.clone()
+}
+
+priv fn slot_count(inner: str) -> u64 {
+    let .Some(i) = find_sub(inner, 0, "<b>") else { return 1 }
+    let .Some((n, after)) = parse_u64_digits(inner, i + 3) else { return 1 }
+    if starts_at(inner, after, "</b>") { n } else { 1 }
+}
+
+priv fn parse_slots(mats: str) -> Vec<i64> {
+    let reagents: Vec<i64> = []
+    let href = "href=\"/item/"
+    let from: u64 = 0
+    while find_sub(mats, from, href) is .Some(p) {
+        from = p + 1
+        let .Some((item_id, after_id)) = parse_u64_digits(mats, p + href.len()) else { continue }
+        if after_id >= mats.len() || mats.byte(after_id) != '/' { continue }
+        let .Some(quote) = find_sub(mats, after_id + 1, "\"") else { continue }
+        // [^"]+ : at least one char between / and closing quote
+        if quote <= after_id + 1 { continue }
+        let .Some(gt) = find_sub(mats, quote + 1, ">") else { continue }
+        let attrs_and = mats[quote + 1..gt]
+        if !attrs_and.contains("class=\"it-craft-slot\"") { continue }
+        // class must appear in [^>]* before >, which is attrs_and; also [^>]* after class
+        let .Some(end_a) = find_sub(mats, gt + 1, "</a>") else { continue }
+        let inner = mats[gt + 1..end_a]
+        reagents.push(item_id.to_i64())
+        reagents.push(slot_count(inner).to_i64())
+        from = end_a + 4
+    }
+    reagents
+}
+
+/// Read reagents from an item page's "How to make it" block for this profession.
+pub fn parse_item_craft_html(html: str, item_id: u64, prof: str) -> Option<Recipe> {
+    if !html.contains(prof) { return .None }
+    let chunk = if craft_block(html) is .Some(c) { c } else { reagents_fallback_chunk(html) ?? return .None }
+    let mats = mats_html(chunk)
+    let reagents = parse_slots(mats)
+    if reagents.is_empty() { return .None }
+    .Some(Recipe { p: prof.clone(), o: item_id.to_i64(), n: 1.0, r: reagents, s: .None })
+}
